@@ -1,0 +1,118 @@
+name: Daily Inference Infra Radar
+
+on:
+  schedule:
+    # 每天 UTC 02:00 自动运行 = 北京时间 (Asia/Shanghai, UTC+8) 每天上午 10:00
+    # 自动检索「前天 10:00 → 今天 10:00」之间的推理 Infra 热点论文与技术博客
+    - cron: '0 2 * * *'
+
+  workflow_dispatch:
+    inputs:
+      window_mode:
+        description: '检索时间窗口模式 (standard_10am=前天10点至今天10点, rolling_48h=过去48小时至现在)'
+        required: true
+        default: 'standard_10am'
+        type: choice
+        options:
+          - standard_10am
+          - rolling_48h
+      top_k_deep_read:
+        description: '精选全文深度精读篇数 (1~10)'
+        required: true
+        default: '4'
+        type: string
+      crawl_only:
+        description: '仅测试采集数据源（不调用大模型 API）'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: inferpulse-daily-pipeline
+  cancel-in-progress: false
+
+jobs:
+  build_daily_digest:
+    name: Search & Deep-Read Inference Infra
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run InferPulse 48h Collection & Full-Text Deep Reading
+        env:
+          INFERPULSE_TZ: 'Asia/Shanghai'
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_PROVIDER: ${{ secrets.LLM_PROVIDER || vars.LLM_PROVIDER || 'openai_compatible' }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL || vars.LLM_BASE_URL || 'https://api.deepseek.com/v1' }}
+          LLM_FAST_MODEL: ${{ secrets.LLM_FAST_MODEL || vars.LLM_FAST_MODEL || 'deepseek-chat' }}
+          LLM_DEEP_MODEL: ${{ secrets.LLM_DEEP_MODEL || vars.LLM_DEEP_MODEL || 'deepseek-chat' }}
+          TOP_K_DEEP_READ: ${{ github.event.inputs.top_k_deep_read || vars.TOP_K_DEEP_READ || '4' }}
+          CUSTOM_KEYWORDS: ${{ vars.CUSTOM_KEYWORDS || '' }}
+        run: |
+          WINDOW_MODE="${{ github.event.inputs.window_mode || 'standard_10am' }}"
+          EXTRA_ARGS=""
+          if [ "${{ github.event.inputs.crawl_only }}" = "true" ]; then
+            EXTRA_ARGS="--crawl-only"
+          fi
+          python cli_run.py --window-mode "${WINDOW_MODE}" --site-dir ./site ${EXTRA_ARGS}
+
+      - name: Publish Daily Report to GitHub Actions Job Summary
+        if: always()
+        run: |
+          if [ -f "reports/LATEST.md" ]; then
+            head -c 900000 reports/LATEST.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Commit Markdown Report & JSON Archive to Repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p data/archives reports
+          git add data/archives reports
+          if git diff --staged --quiet; then
+            echo "没有新的归档变更需要提交"
+          else
+            REPORT_DATE=$(TZ=Asia/Shanghai date +'%Y-%m-%d')
+            git commit -m "docs(digest): update Inference Infra daily report ${REPORT_DATE} [skip ci]"
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Upload Static Dashboard Artifact for GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./site
+
+  deploy_pages:
+    name: Deploy Interactive Dashboard to GitHub Pages
+    needs: build_daily_digest
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

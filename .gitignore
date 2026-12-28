@@ -1,0 +1,20 @@
+# Local SQLite database & temp directory (stores local API key — NEVER commit to GitHub!)
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/tmp/
+
+# Generated static site output (built fresh by GitHub Actions and deployed to Pages)
+site/
+
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.env
+
+# Keep cloud daily JSON archives & Markdown reports tracked in git
+!data/archives/
+!reports/

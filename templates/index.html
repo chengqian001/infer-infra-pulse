@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>InferPulse · 推理 Infra 每日热点雷达与深度精读</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.10/dist/katex.min.css" crossorigin="anonymous" />
+  <script defer src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.10/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.10/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">⚡</div>
+      <div>
+        <div class="brand-title">InferPulse <span class="brand-tag">Inference Infra Radar</span></div>
+        <div class="brand-sub">每日 10:00 自动检索过去 48 小时推理 Infra 论文与技术博客 · 全量简介 + 精选精读</div>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div id="schedulerBadge" class="status-pill" title="内置定时任务状态">
+        <span class="dot dot-green"></span>
+        <span id="schedulerText">定时引擎加载中...</span>
+      </div>
+
+      <button id="apiKeyStatusBtn" class="status-pill clickable" onclick="openSettingsModal()">
+        <span id="apiKeyDot" class="dot dot-amber"></span>
+        <span id="apiKeyStatusText">API Key 检查中</span>
+      </button>
+
+      <button class="btn btn-ghost icon-btn" onclick="toggleTheme()" title="切换深色 / 浅色主题">
+        <span id="themeIcon">☀️</span>
+      </button>
+
+      <button class="btn btn-secondary" onclick="openSettingsModal()">
+        ⚙️ 系统与 API 设置
+      </button>
+
+      <button id="runBtn" class="btn btn-primary" onclick="openRunModal()">
+        🚀 立即搜索与精读
+      </button>
+    </div>
+  </header>
+
+  <section id="progressBanner" class="progress-banner hidden">
+    <div class="progress-header">
+      <div class="progress-info">
+        <span class="spinner"></span>
+        <strong id="progressStageLabel">正在运行</strong>
+        <span id="progressMessage">正在连接数据源...</span>
+      </div>
+      <div class="progress-actions">
+        <span id="progressPctText" class="pct-badge">0%</span>
+        <button class="btn btn-xs btn-ghost" onclick="toggleLogsDrawer()">查看实时日志</button>
+      </div>
+    </div>
+    <div class="progress-track">
+      <div id="progressBarFill" class="progress-fill" style="width: 5%"></div>
+    </div>
+    <pre id="progressLogs" class="progress-logs hidden"></pre>
+  </section>
+
+  <div class="workspace">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <h3>📅 历史日报归档</h3>
+        <span id="digestCountBadge" class="badge">0 期</span>
+      </div>
+      <div id="digestList" class="digest-list">
+        <div class="empty-hint">暂无历史记录，点击右上角「立即搜索与精读」即可生成首期报告。</div>
+      </div>
+    </aside>
+
+    <main class="main-panel">
+      <div id="welcomeState" class="welcome-card hidden">
+        <div class="welcome-icon">🔭</div>
+        <h2>欢迎使用 InferPulse 推理 Infra 每日雷达</h2>
+        <p>
+          本系统部署于 <code>E:\infer-infra-pulse</code>（所有拉取数据与数据库均存储于 E 盘），会在<strong>每天上午 10:00</strong> 自动检索<strong>前天 10:00 到今天 10:00（48 小时窗口）</strong>内发布的全球核心推理 Infra 热点：
+          涵盖 <code>arXiv</code>、<code>Hugging Face Daily Papers</code>、<code>vLLM / SGLang (LMSYS) / NVIDIA / PyTorch / BentoML / Modular</code> 等官方技术博客、<code>Hacker News</code>、<code>Reddit r/LocalLLaMA</code> 与核心框架 <code>GitHub Releases</code>。
+        </p>
+        <div class="welcome-steps">
+          <div class="step-box">
+            <span class="step-num">1</span>
+            <div>
+              <strong>配置大模型 API Key</strong>
+              <p>支持 DeepSeek、OpenAI、Gemini、Claude、硅基流动、百炼或本地 vLLM/Ollama。</p>
+            </div>
+          </div>
+          <div class="step-box">
+            <span class="step-num">2</span>
+            <div>
+              <strong>全量检索 + 逐篇中文介绍</strong>
+              <p>自动过滤非推理噪音、跨源去重合并热度，并为所有命中内容生成高密度中文技术简介。</p>
+            </div>
+          </div>
+          <div class="step-box">
+            <span class="step-num">3</span>
+            <div>
+              <strong>精选 Top 论文与博客深度讲解</strong>
+              <p>自动抓取 PDF / HTML / 网页完整正文，深入拆解瓶颈、架构算法、实验收益与落地启发。</p>
+            </div>
+          </div>
+        </div>
+        <div class="welcome-actions">
+          <button class="btn btn-secondary btn-lg" onclick="openSettingsModal()">⚙️ 先配置 API Key</button>
+          <button class="btn btn-primary btn-lg" onclick="openRunModal()">🚀 立即运行首期检索</button>
+        </div>
+      </div>
+
+      <div id="digestContent" class="digest-content hidden">
+        <div class="digest-hero-card">
+          <div class="digest-hero-top">
+            <div>
+              <div class="digest-meta-line">
+                <span id="activeTriggerBadge" class="badge badge-accent">定时任务</span>
+                <span id="activeWindowText" class="window-range-text">时间窗口加载中</span>
+                <span id="activeStatusBadge" class="badge">已完成</span>
+              </div>
+              <h1 id="activeDigestTitle" class="digest-title">推理 Infra 48 小时热点精读日报</h1>
+            </div>
+            <div class="digest-hero-actions">
+              <button id="rerunAiBtn" class="btn btn-secondary btn-sm" onclick="rerunAiAnalysis()" title="对当前已抓取的条目执行或重跑大模型全量简介与深度精读">
+                ✨ 执行 / 重跑 AI 精读
+              </button>
+              <a id="exportMdLink" class="btn btn-ghost btn-sm" href="#" target="_blank">
+                📥 导出 Markdown
+              </a>
+              <button class="btn btn-ghost btn-sm danger-hover" onclick="deleteCurrentDigest()" title="删除本期记录">
+                🗑️
+              </button>
+            </div>
+          </div>
+
+          <div id="sourceSummaryPills" class="source-pills-row"></div>
+
+          <div class="overview-box">
+            <div class="overview-label">🧭 48 小时推理 Infra 热点全景导读</div>
+            <div id="overviewMarkdown" class="markdown-body"></div>
+          </div>
+        </div>
+
+        <div class="tabs-bar">
+          <button id="tabBtnFeatured" class="tab-btn active" onclick="switchMainTab('featured')">
+            🌟 主编精选深度阅读与讲解 <span id="featuredCountPill" class="tab-pill">0</span>
+          </button>
+          <button id="tabBtnAll" class="tab-btn" onclick="switchMainTab('all')">
+            📚 48h 全量相关内容清单与介绍 <span id="allCountPill" class="tab-pill">0</span>
+          </button>
+        </div>
+
+        <section id="tabPanelFeatured" class="tab-panel">
+          <div id="featuredEmptyBox" class="info-callout hidden">
+            <div>
+              <strong>当前尚未生成深度精读文章</strong>
+              <p>如果您刚完成「仅采集测试」，请配置 API Key 后点击上方「✨ 执行 / 重跑 AI 精读」，或在「48h 全量相关内容清单」中对任意感兴趣文章点击「深度精读此篇」。</p>
+            </div>
+          </div>
+
+          <div id="featuredSelectorGrid" class="featured-selector-grid"></div>
+
+          <article id="deepDiveReader" class="deep-reader-card hidden">
+            <div class="deep-reader-header">
+              <div class="deep-reader-badges" id="readerBadges"></div>
+              <h2 id="readerTitleZh" class="reader-title-zh"></h2>
+              <div id="readerTitleEn" class="reader-title-en"></div>
+              <div id="readerAuthorsMeta" class="reader-meta"></div>
+              <div id="readerValueReason" class="value-reason-banner"></div>
+              <div class="reader-links" id="readerLinks"></div>
+            </div>
+
+            <div id="readerMarkdownBody" class="markdown-body deep-markdown"></div>
+
+            <div class="qa-section">
+              <div class="qa-header">
+                <h4>💬 针对本文继续追问 AI 架构师（基于原文全文回答）</h4>
+                <div class="qa-quick-chips">
+                  <button class="chip-btn" onclick="askPresetQuestion('请用通俗直观的例子再详细拆解一下它的核心算法或架构执行流程')">通俗拆解核心流程</button>
+                  <button class="chip-btn" onclick="askPresetQuestion('它的实验对比了哪些 Baseline（如 vLLM/SGLang）？在 TTFT、TPOT 和吞吐量上具体提升了多少？')">详细实验与加速比数据</button>
+                  <button class="chip-btn" onclick="askPresetQuestion('这项方案如果要落地到线上生产推理集群，有哪些潜在局限或工程踩坑点？')">生产落地局限与踩坑点</button>
+                </div>
+              </div>
+              <div id="qaHistoryList" class="qa-history"></div>
+              <div class="qa-input-row">
+                <input
+                  id="qaInput"
+                  type="text"
+                  placeholder="输入你想深入了解的技术细节（例如：它的 KV 量化分组粒度和反量化算子是怎么设计的？）"
+                  onkeydown="if(event.key==='Enter') submitQaQuestion()"
+                />
+                <button id="qaSubmitBtn" class="btn btn-primary" onclick="submitQaQuestion()">发送追问</button>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <section id="tabPanelAll" class="tab-panel hidden">
+          <div class="filter-bar">
+            <input
+              id="searchKeywordInput"
+              type="text"
+              class="filter-search"
+              placeholder="🔍 搜索标题、中文介绍、技术关键词、作者..."
+              oninput="renderAllItemsList()"
+            />
+            <select id="filterTypeSelect" class="filter-select" onchange="renderAllItemsList()">
+              <option value="all">全部类型</option>
+              <option value="paper">📄 学术论文 (arXiv / HF)</option>
+              <option value="blog">✍️ 官方技术博客 / HN</option>
+              <option value="community">🔥 社区深度讨论 (Reddit)</option>
+              <option value="release">📦 核心框架 Release</option>
+            </select>
+            <select id="filterCategorySelect" class="filter-select" onchange="renderAllItemsList()">
+              <option value="all">全部推理 Infra 细分方向</option>
+              <option value="推理引擎与集群调度">推理引擎与集群调度</option>
+              <option value="KV Cache 与长上下文优化">KV Cache 与长上下文优化</option>
+              <option value="投机采样与解码加速">投机采样与解码加速</option>
+              <option value="低比特量化与精度优化">低比特量化与精度优化</option>
+              <option value="高性能算子与图编译">高性能算子与图编译</option>
+              <option value="MoE 与分布式并行通信">MoE 与分布式并行通信</option>
+              <option value="异构硬件与端侧推理">异构硬件与端侧推理</option>
+              <option value="推理系统综合架构">推理系统综合架构</option>
+            </select>
+            <select id="sortOrderSelect" class="filter-select" onchange="renderAllItemsList()">
+              <option value="final_score">按综合价值评分排序</option>
+              <option value="heat_score">按社区热度排序</option>
+              <option value="published_at">按发布时间最新排序</option>
+            </select>
+          </div>
+
+          <div id="allItemsContainer" class="all-items-list"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div id="runModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeRunModal()">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3>🚀 启动推理 Infra 搜索与精读</h3>
+        <button class="close-btn" onclick="closeRunModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="form-label">选择检索时间窗口</label>
+        <div class="radio-cards">
+          <label class="radio-card">
+            <input type="radio" name="windowMode" value="standard_10am" checked onchange="toggleCustomTimeInputs()" />
+            <div>
+              <strong>标准 10 点窗口（前天 10:00 → 今天 10:00）</strong>
+              <p>严格对齐每日 10:00 自动定时任务的 48 小时检索口径</p>
+            </div>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="windowMode" value="rolling_48h" onchange="toggleCustomTimeInputs()" />
+            <div>
+              <strong>实时滚动 48 小时（48 小时前 → 当前时刻）</strong>
+              <p>包含今天 10:00 之后刚刚发布的最新论文与技术博客</p>
+            </div>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="windowMode" value="custom" onchange="toggleCustomTimeInputs()" />
+            <div>
+              <strong>自定义时间范围</strong>
+              <p>手动指定任意起始与结束时间（例如回溯过去一周）</p>
+            </div>
+          </label>
+        </div>
+
+        <div id="customTimeRow" class="form-grid-2 hidden" style="margin-top: 12px;">
+          <div>
+            <label class="form-label">起始时间</label>
+            <input id="customStartInput" type="datetime-local" class="form-input" />
+          </div>
+          <div>
+            <label class="form-label">结束时间</label>
+            <input id="customEndInput" type="datetime-local" class="form-input" />
+          </div>
+        </div>
+
+        <label class="checkbox-row" style="margin-top: 16px;">
+          <input id="crawlOnlyCheckbox" type="checkbox" />
+          <span>仅采集数据源（暂不调用大模型 API，可先验证抓取结果）</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" onclick="closeRunModal()">取消</button>
+        <button class="btn btn-primary" onclick="confirmTriggerRun()">开始执行</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="settingsModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeSettingsModal()">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3>⚙️ 系统、定时任务与大模型 API 设置</h3>
+        <button class="close-btn" onclick="closeSettingsModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-section">
+          <h4>🤖 1. 大模型 API 配置（用于全量中文介绍、价值筛选与全文深度讲解）</h4>
+          <div class="form-grid-2">
+            <div>
+              <label class="form-label">接口协议 / 厂商预设</label>
+              <select id="cfgProvider" class="form-input" onchange="applyProviderPreset()">
+                <option value="openai_compatible">OpenAI 兼容接口 (OpenAI / DeepSeek / 硅基流动 / 百炼 / OpenRouter / 本地模型)</option>
+                <option value="deepseek">DeepSeek 官方 API</option>
+                <option value="gemini">Google Gemini 官方 API</option>
+                <option value="anthropic">Anthropic Claude 官方 API</option>
+              </select>
+            </div>
+            <div>
+              <label class="form-label">API Base URL</label>
+              <input id="cfgBaseUrl" type="text" class="form-input" placeholder="https://api.deepseek.com/v1" />
+            </div>
+          </div>
+
+          <div class="form-grid-2" style="margin-top: 12px;">
+            <div>
+              <label class="form-label">API Key <span id="savedKeyHint" class="text-muted"></span></label>
+              <input id="cfgApiKey" type="password" class="form-input" placeholder="填入您的 API Key (保存于 E 盘 SQLite)" />
+            </div>
+            <div>
+              <label class="form-label">每日自动精选深度精读篇数 (Top K)</label>
+              <input id="cfgTopK" type="number" min="1" max="10" class="form-input" value="4" />
+            </div>
+          </div>
+
+          <div class="form-grid-2" style="margin-top: 12px;">
+            <div>
+              <label class="form-label">全量简介与打分模型 (Fast Model)</label>
+              <input id="cfgFastModel" type="text" class="form-input" placeholder="例如: deepseek-chat / gpt-4o-mini / gemini-2.5-flash" />
+            </div>
+            <div>
+              <label class="form-label">全文深度精读讲解模型 (Deep Model)</label>
+              <input id="cfgDeepModel" type="text" class="form-input" placeholder="例如: deepseek-reasoner / gpt-4o / gemini-2.5-pro" />
+            </div>
+          </div>
+
+          <div class="test-llm-row">
+            <button id="testLlmBtn" class="btn btn-secondary btn-sm" onclick="testLlmConnection()">⚡ 测试 API 连通性</button>
+            <span id="testLlmResult" class="test-result-text"></span>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h4>⏰ 2. 每日 10:00 自动定时调度</h4>
+          <div class="form-grid-3">
+            <div>
+              <label class="form-label">每日触发时间 (时 : 分)</label>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <input id="cfgSchedHour" type="number" min="0" max="23" class="form-input" value="10" />
+                <span>:</span>
+                <input id="cfgSchedMinute" type="number" min="0" max="59" class="form-input" value="0" />
+              </div>
+            </div>
+            <div>
+              <label class="form-label">回溯时间跨度 (小时)</label>
+              <input id="cfgWindowHours" type="number" min="12" max="168" class="form-input" value="48" />
+            </div>
+            <div>
+              <label class="form-label">时区 (IANA)</label>
+              <input id="cfgTimezone" type="text" class="form-input" value="Asia/Shanghai" />
+            </div>
+          </div>
+          <div style="display:flex; gap:24px; flex-wrap:wrap; margin-top:12px;">
+            <label class="checkbox-row">
+              <input id="cfgSchedEnabled" type="checkbox" checked />
+              <span>启用每日定时自动搜索与精读</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="cfgCatchUp" type="checkbox" />
+              <span>若今天 10:00 后才启动软件且今日未运行，自动补跑一次</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h4>🌐 3. 数据源开关与自定义博客 / 关键词</h4>
+          <div class="source-checks-grid">
+            <label class="checkbox-row"><input id="cfgSrcArxiv" type="checkbox" checked /> <span>arXiv 学术论文</span></label>
+            <label class="checkbox-row"><input id="cfgSrcHf" type="checkbox" checked /> <span>Hugging Face Daily Papers</span></label>
+            <label class="checkbox-row"><input id="cfgSrcRss" type="checkbox" checked /> <span>核心推理框架与厂商技术博客 RSS</span></label>
+            <label class="checkbox-row"><input id="cfgSrcHn" type="checkbox" checked /> <span>Hacker News 热点</span></label>
+            <label class="checkbox-row"><input id="cfgSrcReddit" type="checkbox" checked /> <span>Reddit (r/LocalLLaMA 等)</span></label>
+            <label class="checkbox-row"><input id="cfgSrcGithub" type="checkbox" checked /> <span>核心推理引擎 GitHub Releases</span></label>
+          </div>
+
+          <div style="margin-top: 12px;">
+            <label class="form-label">额外重点加权关键词（逗号分隔，可选）</label>
+            <input id="cfgCustomKeywords" type="text" class="form-input" placeholder="例如: Mooncake, DeepEP, FlashMLA, Ascend, TileLang" />
+          </div>
+
+          <div style="margin-top: 12px;">
+            <label class="form-label">技术博客 RSS 订阅源列表（每行一条，格式：<code>博客名称 | RSS链接 | 是否纯推理源true/false</code>）</label>
+            <textarea id="cfgRssLines" rows="5" class="form-input mono-textarea"></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" onclick="closeSettingsModal()">取消</button>
+        <button class="btn btn-primary" onclick="saveSettings()">💾 保存配置</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
