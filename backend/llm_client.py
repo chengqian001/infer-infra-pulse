@@ -113,9 +113,33 @@ class LLMClient:
         choices = data.get("choices") or []
         if not choices:
             raise RuntimeError(f"LLM API 未返回有效结果: {str(data)[:400]}")
-        msg = choices[0].get("message") or {}
-        content = msg.get("content") or ""
-        return re.sub(r"<think>.*?</think>", "", str(content), flags=re.DOTALL).strip()
+        first_choice = choices[0]
+        msg = first_choice.get("message") or {}
+        content = re.sub(r"<think>.*?</think>", "", str(msg.get("content") or ""), flags=re.DOTALL).strip()
+
+        # Seamless 1-step auto-continuation if output hit max_tokens length ceiling
+        if first_choice.get("finish_reason") == "length" and content:
+            cont_msgs = list(messages) + [
+                {"role": "assistant", "content": content},
+                {
+                    "role": "user",
+                    "content": "请紧接上面被截断的位置继续无缝输出剩余未写完的内容（不要重复已写部分，直接补全直至第 5 节完整收尾）。",
+                },
+            ]
+            cont_payload = dict(payload)
+            cont_payload["messages"] = cont_msgs
+            try:
+                cont_resp = requests.post(url, headers=headers, json=cont_payload, timeout=timeout)
+                if cont_resp.status_code < 400:
+                    cont_choices = (cont_resp.json() or {}).get("choices") or []
+                    if cont_choices:
+                        cont_text = str((cont_choices[0].get("message") or {}).get("content") or "")
+                        cont_text = re.sub(r"<think>.*?</think>", "", cont_text, flags=re.DOTALL).strip()
+                        if cont_text:
+                            content = f"{content}{cont_text}"
+            except Exception:
+                pass
+        return content
 
     def _call_gemini_native(
         self,

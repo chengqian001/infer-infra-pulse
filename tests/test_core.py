@@ -16,7 +16,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from app import create_app
 from backend.collectors.base import get_standard_window, is_in_window, parse_datetime_utc
-from backend.collectors.rss_collector import _parse_feed_entries
+from backend.collectors.rss_collector import _parse_feed_entries, _parse_html_dated_blog_entries
 from backend.config import DATA_DIR, TMP_DIR
 from backend.database import Database
 from backend.llm_client import extract_json_payload
@@ -109,6 +109,15 @@ def test_rss_and_atom_parser():
     entries = _parse_feed_entries(sample_atom, "https://lmsys.org/rss.xml")
     assert len(entries) == 1
     assert entries[0]["link"] == "https://lmsys.org/blog/2026-12-27-sglang/"
+
+    sample_html = """<html><body>
+      <div class="post"><a href="/2026/12/27/vllm-v1-disaggregated.html">vLLM V1 Disaggregated Serving Architecture</a></div>
+      <div class="post"><a href="/blog/2026-12-28-sglang-ep/">SGLang Large-Scale MoE Expert Parallelism</a></div>
+    </body></html>"""
+    html_entries = _parse_html_dated_blog_entries(sample_html, "https://blog.vllm.ai/")
+    assert len(html_entries) == 2
+    assert html_entries[0]["pub_date"] == "2026-12-27T12:00:00Z"
+    assert html_entries[1]["pub_date"] == "2026-12-28T12:00:00Z"
 
 
 def test_database_scheduler_and_flask_routes(tmp_path):

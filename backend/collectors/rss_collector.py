@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import re
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urljoin
 import xml.etree.ElementTree as ET
@@ -103,6 +104,52 @@ def _parse_feed_entries(xml_text: str, base_url: str) -> List[Dict[str, str]]:
         return entries
 
 
+URL_DATE_RE = re.compile(r"/(202\d)[/-](0[1-9]|1[0-2])[/-](0[1-9]|[12]\d|3[01])(?:/|-|_)")
+
+
+def _parse_html_dated_blog_entries(html_text: str, base_url: str) -> List[Dict[str, str]]:
+    """Extract dated blog post links from HTML blog index pages (e.g., blog.vllm.ai, lmsys.org/blog)."""
+    soup = BeautifulSoup(html_text, "lxml")
+    seen_links = set()
+    entries: List[Dict[str, str]] = []
+
+    for a_tag in soup.find_all("a", href=True):
+        href = a_tag["href"].strip()
+        full_url = urljoin(base_url, href)
+        if full_url in seen_links:
+            continue
+        m = URL_DATE_RE.search(full_url)
+        if not m:
+            continue
+
+        title = strip_html_tags(a_tag.get_text(" ", strip=True), max_len=280)
+        # If anchor text is just "Read more", look at parent heading
+        if len(title) < 8 and a_tag.parent:
+            h_node = a_tag.parent.find(["h1", "h2", "h3", "h4"])
+            if h_node:
+                title = strip_html_tags(h_node.get_text(" ", strip=True), max_len=280)
+        if len(title) < 5:
+            continue
+
+        seen_links.add(full_url)
+        pub_date = f"{m.group(1)}-{m.group(2)}-{m.group(3)}T12:00:00Z"
+        card_text = ""
+        if a_tag.parent:
+            card_text = strip_html_tags(a_tag.parent.get_text(" ", strip=True), max_len=800)
+
+        entries.append(
+            {
+                "title": title,
+                "link": full_url,
+                "pub_date": pub_date,
+                "summary": card_text or title,
+                "content_full": "",
+                "author": "",
+            }
+        )
+    return entries
+
+
 def collect_rss_blogs(
     feeds: List[Dict[str, Any]],
     window_start: datetime,
@@ -116,13 +163,17 @@ def collect_rss_blogs(
             continue
         name = str(feed_cfg.get("name") or "Tech Blog")
         url = str(feed_cfg.get("url") or "").strip()
+        feed_type = str(feed_cfg.get("feed_type") or "rss").strip()
         dedicated = bool(feed_cfg.get("dedicated_infra", False))
         if not url:
             continue
 
         try:
             resp = http_get(url, timeout=18, retries=1)
-            parsed_entries = _parse_feed_entries(resp.text, url)
+            if feed_type == "html_dated_links" or "<html" in resp.text[:400].lower():
+                parsed_entries = _parse_html_dated_blog_entries(resp.text, url)
+            else:
+                parsed_entries = _parse_feed_entries(resp.text, url)
         except Exception as exc:
             if log_fn:
                 log_fn(f"[技术博客] {name} 抓取跳过: {exc}")

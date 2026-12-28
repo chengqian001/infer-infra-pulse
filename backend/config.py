@@ -22,13 +22,15 @@ DB_PATH = DATA_DIR / "inferpulse.db"
 DEFAULT_RSS_FEEDS: List[Dict[str, Any]] = [
     {
         "name": "vLLM Official Blog",
-        "url": "https://blog.vllm.ai/feed.xml",
+        "url": "https://blog.vllm.ai/",
+        "feed_type": "html_dated_links",
         "dedicated_infra": True,
         "enabled": True,
     },
     {
         "name": "LMSYS Org Blog (SGLang / FastChat)",
-        "url": "https://lmsys.org/rss.xml",
+        "url": "https://lmsys.org/blog/",
+        "feed_type": "html_dated_links",
         "dedicated_infra": True,
         "enabled": True,
     },
@@ -51,18 +53,6 @@ DEFAULT_RSS_FEEDS: List[Dict[str, Any]] = [
         "enabled": True,
     },
     {
-        "name": "BentoML LLM Inference Blog",
-        "url": "https://www.bentoml.com/blog/rss.xml",
-        "dedicated_infra": True,
-        "enabled": True,
-    },
-    {
-        "name": "Baseten Engineering Blog",
-        "url": "https://www.baseten.co/blog/rss.xml",
-        "dedicated_infra": True,
-        "enabled": True,
-    },
-    {
         "name": "Modular Blog (MAX / Mojo)",
         "url": "https://www.modular.com/blog/rss.xml",
         "dedicated_infra": True,
@@ -71,6 +61,18 @@ DEFAULT_RSS_FEEDS: List[Dict[str, Any]] = [
     {
         "name": "SemiAnalysis (AI Infra & Hardware)",
         "url": "https://www.semianalysis.com/feed",
+        "dedicated_infra": False,
+        "enabled": True,
+    },
+    {
+        "name": "Lilian Weng Blog",
+        "url": "https://lilianweng.github.io/index.xml",
+        "dedicated_infra": False,
+        "enabled": True,
+    },
+    {
+        "name": "Sebastian Raschka Ahead of AI",
+        "url": "https://magazine.sebastianraschka.com/feed",
         "dedicated_infra": False,
         "enabled": True,
     },

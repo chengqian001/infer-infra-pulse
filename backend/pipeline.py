@@ -69,7 +69,9 @@ DEEP_DIVE_SYSTEM_PROMPT = """你是一位顶级的 AI 推理基础设施（Infer
 ### 5. 工程落地启发与局限性审视 (Takeaways & Trade-offs)
 - **适用场景**：这项技术最适合在什么样的生产推理场景落地？
 - **潜在代价与局限性**：它引入了什么额外开销、硬件前提假设或边界条件？
-- **给推理 Infra 工程师的启发**：我们可以从中借鉴什么设计思想？"""
+- **给推理 Infra 工程师的启发**：我们可以从中借鉴什么设计思想？
+
+（篇幅要求：全文约 2200~3800 字，结构紧凑、重在硬核细节与数据，请务必完整写完上述全部 5 个小节，切勿在文末表格或段落中途截断。）"""
 
 
 class PipelineRunner:
@@ -526,8 +528,8 @@ class PipelineRunner:
                 {"role": "user", "content": user_prompt},
             ],
             use_deep_model=True,
-            max_tokens=6500,
-            timeout=210,
+            max_tokens=8192,
+            timeout=240,
         )
 
         self.db.save_item_deep_dive(
