@@ -1,250 +1,242 @@
-# InferPulse 推理 Infra 每日雷达报告 (2026-12-29)
+# InferPulse 推理 Infra 每日雷达报告 (2026-12-30)
 
-- **检索时间窗口**: `2026-12-27T10:00:00+08:00` 至 `2026-12-29T10:00:00+08:00`
-- **全量相关收录**: 52 篇 | **深度精读讲解**: 4 篇
+- **检索时间窗口**: `2026-12-28T10:00:00+08:00` 至 `2026-12-30T10:00:00+08:00`
+- **全量相关收录**: 73 篇 | **深度精读讲解**: 4 篇
 
 ---
 
 ## 一、48 小时推理 Infra 热点全景导读
 
-# 48 小时推理 Infra 热点全景导读（12.27–12.29）
+# 48 小时推理 Infra 热点全景导读（12.28–12.30）
 
-**风向一：KV Cache 压缩从"省内存"走向"改注意力路径"。** 本期最重的一篇是 **2KB Token**（9.2）：把全层 K/V 压成单个 2KB int4 共享码，融合内核直接对其做注意力、不解包，L4 上解码快 7.9–9.0×。与之呼应的是 **KV-Kashin**（无码本 2-bit key，H200 上 KV 容量 6.9×）和 **FlashAdapter-KV**（SSD 卸载场景的跨层潜在索引）。理论侧 **"比特便宜，维度不便宜"**（9.0）给出关键警示：压缩的真正代价是信号抹除而非噪声，MSE 无法预测功能损伤——这直接解释了为何"共享跨层码"路线能成立。
+**风向一：投机解码从“加速技巧”升级为“长上下文系统架构”。** 本期近半数论文围绕草稿模型与目标 KV 的解耦展开：LEND（9.2）让草稿层只读最近 token、借目标模型既有注意力头组读取远距 KV，4K 训练泛化至 1M，SGLang 解码加速 3.1–3.4×；Bifocal 以 O(1) 私有环形缓存 + 目标层无参选择器，128K 下私有草稿 KV 削减 99.6%；DSparse、DStream、RelaySpec、Gumbo、PEND 分别从稀疏检索、流式特征重叠、冻结草稿线性适配、高温采样正确性、并发验证五个方向补齐工程短板。循环层模型亦有 TreeStack（验证内存降 28–70×）与 ROLM（注意力流量降至 15%）呼应。
 
-**风向二：调度粒度上移，Agent 与稀疏注意力成为一等公民。** **vLLM-Router**（8.8）把多轮 Agent 视为程序而非请求，跨轮复用缓存；**MoE Agent 服务**（8.5）按工作流 slice 调度以提升专家局部性。DeepSeek 侧 **Linear Indexer**（8.9）指出 Lightning Indexer 占 256K 预填充 GPU 忙碌时间 33.3%，免训练折叠 64 头为 1，TTFT 加速 1.39–1.73×。
+**风向二：KV Cache 压缩走向“零训练、无码本、GPU 原生”。** PinForge-QuasiQuant 揭示 Key 通道 DC 偏置（99.95%）并给出 4.48× 编解码加速；KV-Kashin 以 DCT 符号向量实现无查表 2-bit，H200 上 KV 容量扩 6.9×；CacheSplice 用低比特驻留 + 残差卸载换 3.3× 吞吐。
 
-**风向三：投机解码与循环层的系统化。** **LEND**（8.8）借目标模型冻结头读长上下文，1M 输入下接受长度 4.91；**TreeStack**（8.8）解决循环层树验证的状态克隆，内存降 28–70×。
-
-**工程侧**：vLLM Ascend 完成从厂商分支到原生插件的范式收敛；llama.cpp 修掉 SWA 槽位回收与 K-shift 重复 RoPE 缩放两个长上下文正确性 bug。
+**风向三：调度粒度上移至“会话/程序级”，异构后端走向原生插件化。** vLLM-Router 将 Agent 会话视为程序跨轮复用前缀 KV；REDKNOT-MLA 在昇腾 950DT 上做跨前缀深度状态复用；vLLM Ascend 插件架构与 MXpand(4,6)（MI355X 单卡跑 405B，吞吐 1.74× FP8 双卡）标志国产与 AMD 生态的算子—框架协同进入深水区。
 
 ---
 
 ## 二、精选高价值论文与技术博客深度讲解 (4 篇)
 
-### 精读 1：vLLM-Router 的 Agent 感知调度：从请求到程序
+### 精读 1：vLLM-Router 的 Agent 感知调度：从请求到程序的多轮推理优化
 - **英文原标题**: From Requests to Programs: Agent-Aware Scheduling in vLLM-Router Dec 28, 2026 · 33 min read How vLLM-Router optimizes throughput and latency for multi-turn agent inference by balancing cluster load and reusing cached work across turns. AgentX results on NVIDIA H20-3e and Ascend 9...
 - **来源 / 类型**: vLLM Official Blog (blog) | **细分方向**: 推理引擎与集群调度
 - **综合评分**: 8.2 (AI 价值分: 8.8 / 热度分: 6.5)
 - **原文链接**: https://blog.vllm.ai/blog/2026-12-28-vllm-router-agent-aware-scheduling
 
-# 深度阅读报告：vLLM-Router 的 Agent 感知调度——从请求到程序
+# 深度阅读报告：vLLM-Router 的 Agent 感知调度——从请求到程序的多轮推理优化
 
-> **原文**：*From Requests to Programs: Agent-Aware Scheduling in vLLM-Router*（vLLM Official Blog, 2026-12-28）
-> **核心命题**：把调度粒度从"单请求"提升到"多轮程序（Program）"，在跨轮 KV 复用与集群负载均衡之间做显式权衡。
+> 原文：vLLM Official Blog, 2026-12-28 · 33 min read
+> 链接：https://blog.vllm.ai/blog/2026-12-28-vllm-router-agent-aware-scheduling
 
 ---
 
 ## 1. 核心导读与一句话洞察 (TL;DR)
 
-**它解决了什么核心问题**：多轮 Agent 推理（编码 Agent、工具调用 Agent）中，一个任务会拆成几十上百次模型调用，相邻轮次共享 95%+ 的输入前缀。但传统路由（如 vLLM-Router 0.1.15 的 session 一致性哈希）只按"单请求"调度，导致一个反直觉的现象：**即使前缀缓存命中率高达 ~95%，请求仍要在引擎队列里平均等待 19.58 秒**——因为首轮放置决定了后续几十轮的落点，多个 session 的工具调用同时结束后会集体涌回同一个副本，缓存全命中却全部排队，而其他副本算力闲置。
+**一句话洞察**：在多轮 Agent 推理中，**"95% 的 prefix cache 命中率"并不等于"低延迟"**——真正卡住首 token 的是**调度粒度错配**：路由器只按"单请求"调度，而 Agent 的工作负载天然是"多轮程序（Program）"，导致大量命中缓存的请求仍在同一副本上排队。vLLM-Router 把调度单位从 **Request 提升到 Program**，用 **Agent-Aware 准入控制 + KV 感知负载均衡 + 会话亲和 + 两级 Tokenizer 缓存** 四件套，把"复用计算"和"均衡负载"这两个原本互斥的目标统一到同一个决策框架里。
 
-**核心创新手段**：vLLM-Router 把调度对象从 Request 升级为 **Program**（用 `Program ID` 串联同一 Agent 的多轮请求），并引入四件套协同机制：
+**核心问题**：Agent 会话的首次放置（first placement）会决定后续几十轮的 KV 复用位置；若多个会话在工具调用结束后同时回到同一副本，即使 100% 命中缓存，也要在该副本上排队，而其他副本算力闲置。
 
-1. **两级 Tokenizer 缓存（L0/L1）**：避免每轮对长前缀重复 CPU 分词；
-2. **Agent-Aware 准入控制**：以 Program 为单位做准入，含"当前轮 KV + 未来增长 headroom"双检查，并用 **Progress-TTL** 动态决定轮间保留时长；
-3. **KV-aware 负载均衡**：订阅 ZeroMQ KV 事件维护近实时前缀索引，把"前缀复用收益"与"在途负载成本"折算成统一的时间单位比较；
-4. **Session Affinity**：跨轮绑定执行副本（colocated）或 D 副本（disaggregated），P 侧可每轮重选。
+**核心创新手段**：
+1. **Program 级调度**：用 `Program ID` 串联同一 Agent 的多轮请求，一次准入可覆盖多轮；
+2. **Progress-TTL 动态保留**：用对数正态分布拟合副本的轮间间隔，按"期望净收益"决定程序在轮间保留准入资格多久（默认上限 10s）；
+3. **KV 感知负载均衡**：订阅 ZeroMQ KV 事件维护近实时前缀索引，把"前缀复用收益"与"在途负载成本"折算成同一时间单位比较；
+4. **两级 Tokenizer 缓存（L0/L1）**：L1 复用最长已验证前缀的 token ID，只编码新增文本；
+5. **分离式 P/D 下的 Prefill Progress + Prefill Bypass**：P 侧流式上报剩余 token 数，D 侧在短后缀场景本地 prefill 绕过 P。
 
 **硬核收益（AgentX Full 回放，DeepSeek-V4.1-Flash-1017 + DSpark 投机解码）**：
 
 | 场景 | 关键数字 |
 |---|---|
-| H20-3e Colocated, C128 | 首 token 平均提前 **5.58 s**（15.65 vs 21.23 s）；引擎队列 19.58 → 8.52 s，含网关总排队约 14.14 s（**-28%**）；E2E 70.68 → 69.47 s（-1.71%）；吞吐基本持平（+0.14%） |
-| H20-3e Colocated, C64 | 吞吐 **1,788.05 tok/s**，较 0.1.15 **+5.51%**，较 Dynamo +12.41%，较 SMG +1.50% |
-| Ascend 910C Colocated, C64 | 吞吐 **994.85 tok/s**，较 0.1.15 **+25.47%**，较 Dynamo +5.87%，较 SMG +19.91%；E2E 均值 -26.45%，P99 -33.39% |
-| H20-3e Disaggregated, C128 | 吞吐 **2,275.10 tok/s**（+2.28% vs 0.1.15，+9.63% vs Dynamo，+1.27% vs SMG）；E2E 56.20 s（-8.86% / -19.04% / -9.24%）；P 队列长度绝对差 29.22 → 9.33（**-68.1%**） |
-| 前端分词（mock 双 Rust gRPC worker） | L1 缓存使前端中位耗时 58–70 ms → **3.2–3.5 ms**，客户端 TTFT 中位数降 **46.8%–49.0%** |
-
-一句话洞察：**Agent 推理的性能瓶颈不在单次推理，而在"首轮放置 × 轮间到达分布 × 缓存驻留"三者耦合形成的排队动力学；把调度粒度提升到 Program 并用时间成本模型统一度量复用收益与负载代价，是解开这个耦合的关键。**
+| H20-3e 共置 C128 | 平均 TTFT **15.65s vs 21.23s（快 5.58s，-26.26%）**；引擎排队 19.58s → 8.52s；总排队估算 14.14s（**-28%**）；吞吐 1,854.10 tok/s（与 0.1.15 持平 +0.14%，比 Dynamo +3.32%、SMG +3.45%） |
+| H20-3e 共置 C64 | 吞吐 **1,788.05 tok/s**，比 0.1.15 **+5.51%**、Dynamo **+12.41%**、SMG **+1.50%** |
+| Ascend 910C 共置 C64 | 吞吐 **994.85 tok/s**，比 0.1.15 **+25.47%**、Dynamo +5.87%、SMG +19.91%；平均 E2E **-26.45%**（52.09→38.31s），P99 **-33.39%**；TPOT 63.72ms（比 0.1.15 -30.46%） |
+| H20-3e 分离式 C128 | 吞吐 **2,275.10 tok/s**（比 0.1.15 +2.28%、Dynamo +9.63%、SMG +1.27%）；平均 E2E 56.20s（比 0.1.15 -8.86%、Dynamo -19.04%、SMG -9.24%）；P 队列长度绝对差 **29.22 → 9.33（-68.1%）** |
+| 前端 Tokenizer（mock 双 Rust gRPC worker） | L1 使中位前端耗时 **58–70ms → 3.2–3.5ms**，客户端中位 TTFT **-46.8%~-49.0%** |
+| 匹配首轮请求（6,727 条中 1,232 条首轮） | 平均 TTFT **14.54s vs Dynamo 37.85s（-23.31s，-61.6%）** |
 
 ---
 
 ## 2. 背景痛点与系统瓶颈剖析 (Why It Matters)
 
-### 2.1 负载特征：长前缀 + 间歇性需求
+### 2.1 Agent 负载的四个结构性特征
 
-AgentX 数据集（`semianalysis_cc_traces_weka_062126`）含 393 个源 session、98,827 次模型请求。原文给出三个关键统计：
+原文用 AgentX 256k 的真实 trace 量化了 Agent 推理的四个"反常规"特征：
 
-- **前缀重叠极高**：某 256k session 第 40 轮输入 131,264 token，其中 **129,408 token 与上一轮前缀匹配，重叠率 98.6%**；52.5% 的相邻顶层请求对共享超过 128,000 token，而共享前缀之外的中位新增 token 仅 **1,600**。
-- **轮间间隔呈重尾分布**：28,051 个轮间间隔中，**79.3% ≤ 10 秒**；但 > 1 分钟的间隔虽只占 **12.3%**，却贡献了 **89.2%** 的轮间总时长。
-- **副本切换破坏复用**：模拟显示，session 固定在单副本时仅 **3.1%** 输入 token 落在本地匹配前缀之外；在 4 副本间轮转则升至 **11.2%**。
+1. **超长前缀重叠**：某 256k 会话第 40 轮，131,264 个输入 token 中有 **129,408 个与上一轮前缀匹配，重叠率 98.6%**。这意味着每轮 98% 以上的 prefill 计算理论上可跳过。
+2. **轮间间隔高度偏斜**：28,051 个轮间间隔中，**79.3% ≤ 10 秒**；但 **> 1 分钟的间隔只占 12.3% 的数量，却贡献了 89.2% 的总间隔时长**。这是一个典型的"短尾高频 + 长尾低频"分布——固定 TTL 必然在"过早释放导致重算"和"过久占用导致新任务排队"之间二选一。
+3. **增量极短**：52.5% 的相邻顶层请求对共享 > 128,000 token；在该组内，**共享前缀之外的中位输入 token 数仅 1,600**。也就是说，绝大多数 prefill 是"1,600 个新 token + 128k 个可复用 token"。
+4. **副本切换的复用损失**：会话固定在单副本时，仅 **3.1%** 的输入 token 落在本地匹配前缀之外；若在 4 个副本间轮转，该比例升至 **11.2%**（约 3.6 倍）。
 
-### 2.2 四类系统瓶颈
+### 2.2 现有系统的四重瓶颈
 
-**(1) CPU 侧重复分词（Tokenizer-bound）**：引擎能复用 KV，但每轮仍要在 CPU 上把整段长文本重新 tokenize。高并发下这成为 TTFT 与集群吞吐的隐性瓶颈——这是典型的"GPU 侧已优化、CPU 侧被忽略"的失衡。
+**瓶颈一：CPU 侧重复 Tokenization（非 GPU 瓶颈）**
+引擎能复用 KV，但**每轮仍要在 CPU 上把整段长文本重新分词**。在 128 并发、128k 上下文的场景下，这是纯 CPU 浪费，直接抬高 TTFT 并限制集群吞吐。原文用两个 mock Rust gRPC worker（各返回 8 token）隔离出前端成本：中位前端耗时 58–70ms，占 TTFT 的相当比例。
 
-**(2) 间歇性需求与"未来需求不可见"**：工具调用使每个 session 的算力需求呈脉冲式。逐请求独立调度时，调度器看不到未完成任务的未来需求：若某副本在短工具调用期间接了大量新任务，返回的 Agent 即使 100% 前缀命中也要排队；内存压力下还可能触发 KV block 驱逐，导致前缀重算。反之，若为长工具调用预留容量，又会阻塞新任务、造成资源闲置。
+**瓶颈二：请求级调度看不见"未来需求"**
+工具调用让每个会话的算力需求呈**间歇性**。若路由器逐请求独立调度，在短工具调用期间副本会接满新任务；等 Agent 返回时，即使 100% 命中前缀，也要与这些新任务竞争算力和内存带宽。更糟的是：**内存压力下引擎可能驱逐 KV block，导致前缀必须重算**——此时"命中率"这个指标本身已经失真。
 
-**(3) 前缀复用 vs 副本负载的两难**：最短队列的副本未必最快返回首 token——长上下文下还取决于能复用多少历史计算。仅按负载路由会低估重算与传输成本；仅按最长前缀匹配路由又会把工作过度集中到一个副本，把省下的计算又赔进排队。在 P/D 分离且支持增量传输时，D 副本缺失的 KV 越多，P 需要发送的数据越多，这个权衡更尖锐。
+**瓶颈三：前缀复用 vs 副本负载的二难**
+- 只按**负载（最短队列）**路由：低估重算与 KV 传输成本。在分离式 P/D 下，D 副本缺多少 KV，P 就要多传多少数据。
+- 只按**最长前缀匹配**路由：把工作过度集中到单副本，把复用收益全部吃掉。
+- 原文的量化：C128 下 0.1.15（一致性哈希）与 vLLM-Router 的 prefix hit rate **都接近 95%**，但 0.1.15 的引擎排队仍高达 19.58s——**命中率不是瓶颈，排队才是**。
 
-**(4) 副本切换打断 KV 复用**：模型回复本身会成为下一轮 prompt 的一部分，其 KV 留在解码它的副本上。切副本意味着传输或重算缺失状态。
+**瓶颈四：副本切换打断 KV 复用链**
+模型回复的 KV 留在解码它的副本上。切换副本即使不驱逐，也要传输或重算缺失状态。分离式 P/D 下更微妙：**P 可以每轮换，但 D 必须钉住**，否则本地 KV 复用链断裂。
 
-### 2.3 之前的方法为什么不够好
+### 2.3 为什么之前的方法不够好
 
-- **一致性哈希（vLLM-Router 0.1.15）**：保证 session 亲和，但完全不做负载感知，首轮放置一旦失衡，后续几十轮全部继承这个失衡。
-- **Dynamo v1.7.0**：有 KV-aware routing + session affinity + ThunderAgent 准入，但 ThunderAgent 偏好"活跃 program 已分配 token 最少的副本"，KV selector 在该副本仍 eligible 时尊重该选择——**准入与放置耦合**，导致首轮 TTFT 偏高（匹配首轮均值 37.85 s vs vLLM-Router 14.54 s，差 23.31 s / 61.6%）。
-- **SMG v1.15.0**：逐请求准入，全局 in-flight 上限触发时后续轮次也要重新排队；且按到达顺序排队，不做重算成本排序。
+- **vLLM-Router 0.1.15（session-based consistent hashing）**：能保证会话亲和，但**首轮放置是哈希决定的，不看容量与实时负载**；且**逐请求准入**，无法在轮间保留资格。
+- **Dynamo v1.7.0（ThunderAgent admission + KV-aware routing）**：ThunderAgent 偏好"活跃程序已分配 token 最少的合格副本"，KV selector 在该副本仍合格时尊重此选择——**准入与放置耦合**，导致首轮 TTFT 高达 37.85s（vs vLLM-Router 14.54s）。另外其 P 侧 soft affinity 使 6,093 对相邻请求**全部落在同一 P**，P 队列严重不均。
+- **SMG v1.15.0**：逐请求准入 + 全局 in-flight 上限 + 到达顺序排队。当达到全局上限时，**follow-up 也要重新排队等准入**，而 follow-up 占匹配请求的 5,495/6,727（约 82%）。
 
 ---
 
 ## 3. 核心架构与关键技术深潜 (How It Works)
 
-### 3.1 总体架构：把生命周期、缓存状态、实时负载纳入同一决策
+### 3.1 总体架构：把生命周期、缓存状态、实时负载放进同一个决策
 
-vLLM-Router 的调度决策由四条链路汇聚（原文 Figure 5）：
+vLLM-Router 的调度决策由四条链路协同（原文 Figure 5）：
 
 ```
-请求准备（L0/L1 分词缓存 → token IDs）
-        ↓
-Agent-Aware 准入控制（Program 级：容量 + 增长 headroom）
-        ↓
-KV-aware 负载均衡（前缀复用收益 vs 在途负载成本）
-        ↓
-Session Affinity（跨轮绑定执行副本 / D 副本）
+请求准备(复用 tokenization) → Agent-Aware 准入(找有容量+增长余量的副本)
+    → KV 感知负载均衡(比较复用收益 vs 新增成本) → 会话亲和(跨轮保持放置)
 ```
 
-关键设计原则：**准入（admission）与放置（placement）解耦**。Program 先获得"准入资格"（逻辑容量预留），再在每轮独立选择具体副本。这样既能让一个准入覆盖多轮，又能在每轮重新平衡负载。
+分离式 P/D 下：**D 绑定保持不变，P 每轮可重新选择**——在不放弃 D 侧本地 KV 复用的前提下重新分配 prefill 工作。
 
 ### 3.2 Worker 集成与两级 Tokenizer 缓存
 
 - **HTTP worker**：按需向后端请求 token IDs。
-- **gRPC worker（vLLM Rust frontend）**：Router 用 `vllm-chat` 和 `vllm-tokenizer` 两个 Rust crate 在本地渲染 chat template 并分词，把 token IDs 发给 worker 推理，同时复用于前缀匹配与重试——**省掉一次网络往返和一次冗余分词**。
-- **L0 缓存**：精确输入匹配直接返回 token IDs。
-- **L1 缓存**：Agent 追加工具输出后，复用"到已验证 tokenizer 边界为止的最长匹配前缀"，只编码剩余文本。
+- **gRPC worker（vLLM Rust 前端）**：路由器用 `vllm-chat` 和 `vllm-tokenizer` 两个 Rust crate **本地渲染 chat template 并分词**，把 token IDs 发给 worker 推理，同时**复用于前缀匹配和重试**——省掉一次网络往返和一次冗余分词。
+- **L0 缓存**：精确输入匹配，直接返回 token IDs。
+- **L1 缓存**：Agent 追加工具输出后，**复用最长匹配前缀（截至已验证的 tokenizer 边界）**，只编码剩余文本。
 
-> 直觉解释：L1 的本质是把"前缀缓存"的思想从 GPU 侧 KV 前移到 CPU 侧 tokenizer——既然 98.6% 的文本没变，就没必要重新编码 98.6% 的文本。实测在 C128 的一小时内，L1 为约 **7.04 亿 token** 复用了分词结果。
+> 关键工程细节：L1 的"已验证 tokenizer 边界"是正确性保障——BPE 类分词器在拼接处可能改变切分，必须回退到安全边界，否则 token ID 与文本不对应。
 
-### 3.3 Agent-Aware 准入控制
+**实测**：mock 双 Rust gRPC worker 下，L1 使中位前端耗时从 58–70ms 降到 3.2–3.5ms，客户端中位 TTFT 降低 46.8%–49.0%。在 H20-3e C128 的一小时窗口内，L1 为约 **7.04 亿 token** 复用了分词结果。
 
-**Program 粒度**：用 `Program ID` 跨轮关联请求、共享准入状态。同一用户任务内，主 Agent 与其 subagent 可用不同 Program ID 独立申请准入。
+### 3.3 Agent-Aware 准入控制（Program 级）
 
-**首轮准入的三重检查**：
+**Program 的定义**：用 `Program ID` 关联同一 Agent 的多轮请求，共享准入状态。**主 Agent 与其 subagent 可使用不同 Program ID，独立申请准入**（保留子任务并行性）。
 
-1. **并发与负载**：启用 global queueing 时，每个 model pool 维护单一 pending 队列（新 program 与恢复 program 共享）。副本达到 active-program 上限或积压过多等待请求时停止准入。新 program 等待时**不承诺副本**，以便负载变化时重新考虑放置。
-2. **当前轮 KV**：由输入长度 + 期望输出长度估算 KV footprint，排除容量不足的副本。优先用 worker 上报的实时 KV 使用量，否则用活跃 program 的逻辑分配估算。
-3. **未来轮次 headroom**：估算方式为
-   $$\text{headroom} \approx \mathbb{E}[\text{剩余轮数}] \times \overline{\text{每轮新增 token}}$$
-   其中每轮新增 token 由近期轮次统计得出。**colocated 服务中 headroom 只影响准入判断，但只对当前轮计费**——这是避免"预留即浪费"的关键设计。
+#### 首轮准入与容量检查（三重检查）
 
-**准入确认与逐轮派发**：
+1. **并发与负载**：全局队列开启时，每个 model pool 维护单一 pending 队列（新程序与恢复程序共用）。副本达到 active-program 上限或积压过多等待请求时，停止接纳新程序。**新程序等待时不承诺副本**，以便负载变化时重新放置。
+2. **当前轮 KV**：由输入长度 + 期望输出长度估算 KV footprint，排除容量不足的副本。优先用 worker 上报的实时 KV 使用量；否则用活跃程序的逻辑分配估算。
+3. **未来轮增长余量**：`增长估算 = 剩余轮数期望 × 每轮平均新增 token`。**共置模式下该余量只影响准入判断，但只对当前轮计费**——这是避免"预留过度"的关键设计。
 
-- **容量复查**：确认准入前再查一次容量，防止多个 program 争抢同一空间（colocated 查执行副本，disaggregated 查 D 副本）。
-- **一次准入覆盖多轮**：网关仍逐请求派发。disaggregated 下可对每个 D 副本限制 in-flight 请求数（从派发到 P 起算，直到 decode 完成），D 达上限时网关暂缓新请求。
-- **优先级**：可优先派发 prefill 工作量小的请求；但为防止大请求反复让位给小请求，等待超过阈值后最老的 eligible 请求获得优先权（防饥饿）。
+#### 准入确认与逐轮派发
 
-### 3.4 成本模型与 Progress-TTL（本文最精巧的部分）
+- **容量复查（Capacity recheck）**：确认准入前再查一次，防止多个程序同时抢占同一空间。共置查执行副本，分离式查 D 副本。
+- **一次准入覆盖多轮**：网关仍逐请求派发。分离式下可**限制每个 D 副本的 in-flight 请求数**（从派发到 P 起计数，直到 decode 完成），D 达上限时网关扣住新请求。
+- **优先级**：可优先派发 prefill 工作量小的请求；但**等待时间达到阈值后，最老的合格请求获得优先权**，防止大请求被小请求反复插队（防饥饿）。
 
-成本模型把收益与代价统一折算为**时间单位**。
+#### 代价模型与调度决策
 
-**(a) Batching gains（批处理收益）**：若 colocated 副本能容纳当前轮但缺少增长 headroom，调度器估算"更大 batch 能省多少 decode 时间"（基于 batch size 与总上下文长度）。**只有当节省的 decode 时间能覆盖新增的 prefill 工作与预期重算成本时，才放宽 headroom 检查**。disaggregated 下，headroom 不足的 D 副本直接不合格。
+**批处理收益（Batching gains）**：若共置副本能装下当前轮但缺增长余量，调度器估算"更大 batch 能省多少 decode 时间"（基于 batch size 与总上下文长度）；**只有当节省覆盖新增 prefill 工作与期望重算成本时，才放宽增长检查**。分离式下，D 副本增长余量不足则直接不合格。
 
-**(b) Dynamic retention（Progress-TTL）**：每轮结束后要决定"保留多久"（TTL）。做法：
+**动态保留（Progress-TTL）——本文最精巧的机制**：
 
-1. 对副本近期轮间间隔拟合**对数正态分布**；
-2. 用该分布估计"下一请求在各候选保留期内到达的概率" $P(\text{arrive} < \text{TTL})$；
-3. 估计有重算风险的 token 的 prefill 时间；
-4. 估计对并发解码的影响。
+对副本近期轮间间隔拟合**对数正态分布**，估计"下一轮在候选保留期内到达"的概率 $p(t)$，再估算"有重算风险的 token 的 prefill 时间" $T_{\text{recomp}}$ 与"对并发 decode 的影响"，以及"占用 active-program 名额的平均保留时间" $T_{\text{hold}}$：
 
-核心决策公式（原文给出）：
+$$\text{Expected Net Benefit}(t) = p(t)\cdot T_{\text{recomp}} - T_{\text{hold}}$$
 
-$$\text{Expected net benefit} = P(\text{next turn arrives before expiry}) \times T_{\text{recompute}} - \overline{T_{\text{retention}}}$$
+调度器选择使期望净收益最大的保留期 $t$，默认上限 `max_acting_ttl_seconds = 10`。历史不足时**立即暂停**（保守策略）。保留期在下一轮到达或计时器到期时结束。**Progress-TTL 在共置程序调度下默认开启，也可在 D 上运行**。
 
-其中 $\overline{T_{\text{retention}}}$ 是平均保留时间——因为保留期内等待工具的 program **仍占用副本的 active-program 名额**，保留越久，新 program 等待越久，这个代价用平均保留时间度量。
+> 直觉解释：这是一个"期权定价"式的决策——保留名额相当于支付 $T_{\text{hold}}$ 的"权利金"，换取以概率 $p(t)$ 避免 $T_{\text{recomp}}$ 的重算损失。对数正态拟合捕捉了 2.1 节所述的重尾分布，比固定 TTL 显著更优。
 
-调度器选择期望净收益最大的保留期，默认上限 10 秒（`max_acting_ttl_seconds`）。历史数据不足时立即 pause。保留在下一轮到达或计时器到期时结束。**Progress-TTL 在 colocated program 调度下默认启用，也可在 D 上运行。**
-
-> 直觉解释：这是一个"押注"模型——押下一轮会不会在 TTL 内回来。押对了省下重算 prefill 的时间，押错了白占一个名额。对数正态拟合让押注概率随该副本的实际到达节奏自适应，而不是拍一个固定 TTL。
-
-### 3.5 程序的继续、暂停与恢复状态机
+#### 继续 / 暂停 / 恢复状态机
 
 | 状态转移 | 行为 |
 |---|---|
-| **保留期内继续** | 保留准入资格；若新一轮超出 KV 预留，重新检查容量 |
-| **暂停后恢复** | 保留期到期 → program 暂停并释放逻辑容量（物理 KV block 由引擎管理驱逐）；下一轮重新申请准入。colocated global queueing 下**优先尝试原副本**；达到等待上限的 program 获优先权；达到连续轮次上限的 program 让位一次给同优先级 peer |
-| **完成** | 显式 end 信号在在途请求结束后清理状态；长期暂停且无 end 信号的记录也会被回收 |
+| **保留期内继续** | 保留准入；若新轮超出 KV 预留，重新检查容量 |
+| **保留期到期暂停** | 释放**逻辑容量**（物理 KV block 仍由引擎管理并负责驱逐）；下一轮重新申请准入 |
+| **恢复** | 共置全局队列下**先尝试原副本**；达等待上限的程序获优先权；达连续轮次上限的程序对同优先级 peer 让位一次 |
+| **完成** | 显式 end 信号在在途请求完成后清理状态；长期暂停且无 end 信号的记录也会被回收 |
 
-### 3.6 KV-aware 负载均衡
+### 3.4 KV 感知负载均衡
 
-**跨集群 KV 追踪**：
+#### 跨集群 KV 追踪
 
-- **KV 事件订阅**：Router 通过 **ZeroMQ** 订阅 worker 的 store / evict / clear 事件，维护每个副本的近实时前缀索引。事件序号出现空洞时，使受影响索引失效并尝试 replay。
-- **匹配规则**：用引擎的 block 与 hash 规则查询索引。匹配价值受两个因素调节：
-  - **分层 KV 缓存**：设备驻留 block 可立即复用；host memory 或外部存储的 block 需按搬运成本**打折**。
-  - **混合注意力**：full attention 要求连续前缀；sliding-window attention 检查恢复点紧邻的窗口；带对齐 checkpoint 的 linear attention 要求 checkpoint 处状态匹配；compressed sparse attention 要求对齐压缩比。**调度器取所有 cache group 都能恢复的最长前缀**——这是与 vLLM worker 规则严格对齐的细节，避免"以为命中实则不可恢复"。
+- **KV 事件订阅**：通过 **ZeroMQ** 订阅 worker 的 store / evict / clear 事件，维护每个副本的**近实时前缀索引**。**事件序号出现空洞时，受影响索引失效**，同时尝试 replay——这是正确性兜底。
+- **匹配规则**：用引擎的 block 与 hash 规则查询索引。匹配价值由两个因素折扣：
+  - **分层 KV 缓存**：设备驻留 block 可立即复用；host memory 或外部存储需按**搬运成本折扣收益**。
+  - **混合注意力**：全注意力要求**连续前缀**；滑动窗口注意力检查恢复点**紧邻的窗口**；线性注意力需**对齐的 checkpoint 状态**；压缩稀疏注意力需**对齐压缩比**。调度器遵循 vLLM worker 规则，取**所有 cache group 都能恢复的最长前缀**。
 
-**权衡前缀复用与实时负载**：
+#### 复用收益 vs 实时负载的折算
 
-- **Colocated P/D**：首轮取"网关 in-flight 计数"与"worker 上报请求数"的**较大值**（降低上报延迟影响）。有前缀命中时：
-  $$\text{score} = \big(\text{未缓存 token 数} + \text{剩余 prefill 工作}\big) \times \text{放置后预计请求数}$$
-  取最小 score。无前缀命中时，先比活跃请求数，再用剩余 prefill 工作破平。
-- **Disaggregated P/D**：首轮偏好**预计上下文 footprint 最小**的 D 副本（本地 KV 命中不增加新占用，且增量传输时可跳过）。每轮派发前评估"用 P 还是让 D 本地算缺失后缀"：
-  - **Prefill Progress**：派发时估算每个请求的 prefill 工作量；P worker 通过 gRPC **流式上报剩余 token 数**，使调度器能扣减已完成工作，并在实际缓存命中少于预期时**上调**估算。每轮累加"在途剩余工作 + 排队工作 + 新请求需重算 token"，选总工作量最小的 P。
-  - **Local prefill on D（Prefill Bypass）**：若 D 支持本地 prefill、处于空闲、且能复用缓存前缀，则在"未缓存比例小"或"候选 P 繁忙"时绕过 P。D 执行前会复查重算预算，放得下就本地算缺失后缀并解码，**同时省掉 P 排队与 KV 传输**；否则仍走 P。
+**共置 P/D（首轮）**：取"网关 in-flight 计数"与"worker 上报请求数"的**较大值**以削弱上报延迟影响。有前缀命中时：
 
-### 3.7 Session Affinity
+$$\text{score} = \big(\text{未缓存 token 数} + \text{剩余 prefill 工作}\big) \times \text{放置后预计请求数}$$
 
-用 Program ID 查已有绑定：colocated 复用执行副本，disaggregated 复用 D 副本。**即使 prefill 放置每轮变化，同一个 D 仍能复用本地 KV**——这是 disaggregated 下"负载可重分布 + 缓存不丢失"的关键。
+取最小 score。**无任何候选命中前缀时**，先比活跃请求数，再用剩余 prefill 工作破平。
 
-重要边界：**准入与亲和的生命周期不同**。暂停的 program 可保留绑定；恢复时先试原副本，原副本离开池则另选。**绑定不钉住 KV block**——复用仍取决于前缀匹配与 block 是否驻留。
+**分离式 P/D（首轮）**：偏好**预计上下文占用最小**的 D 副本——本地 KV 命中不增加新占用，且可在增量传输中跳过。
+
+**逐轮派发时的 P 选择**：
+- **Prefill Progress**：派发时估算每个请求的 prefill 工作量；P worker 通过 gRPC **流式上报剩余 token 数**，调度器据此扣减已完成工作，并在"实际命中少于预期"时**上调估算**。每轮累加"在途剩余工作 + 排队工作 + 新请求需重算 token"，选总量最小的 P。
+- **Prefill Bypass（D 侧本地 prefill）**：若 D 支持本地 prefill、处于空闲、且能复用缓存前缀，则在**未缓存比例小**或**候选 P 繁忙**时绕过 P。**D 在执行前会重新检查重算预算**：装得下就本地算缺失后缀并解码，同时省掉 P 排队与 KV 传输；否则仍走 P。
+
+### 3.5 会话亲和（Session Affinity）
+
+用 `Program ID` 查已有绑定：共置复用执行副本，分离式复用 D 副本。**准入与亲和的生命周期不同**——暂停的程序可保留绑定，恢复时先试原副本，副本已离开 pool 才另选。**绑定不钉住 KV block**，复用仍取决于前缀匹配与 block 驻留。
 
 ---
 
-## 4. 实验评估与 Benchmark 关键发现
+## 4. 实验评估与 Benchmark 关键发现 (Numbers & Ablations)
 
 ### 4.1 实验设置
 
-- **模型与引擎**：DeepSeek-V4.1-Flash-1017，vLLM 0.32.0 + **DSpark 投机解码**。H20-3e 启用 prefix caching，每 DP rank 最多 32 并发序列、每 batch 8,192 token；Ascend 910C 用 vLLM-Ascend 0.32.0 + **W4A8 量化**。
-- **硬件**：两平台各 2 台服务器。H20-3e 每台 8 GPU × 140 GB；Ascend 910C 每台 16 die × 64 GB。
-- **并行**：H20-3e 每节点 TP4 × DP2（colocated 两节点都做 P+D；disaggregated 一节点专 P、一节点专 D）；Ascend 910C 仅测 colocated，DP4 × TP4。
-- **负载**：AgentX Full 回放，InferenceX AgentX Harness 1.0.14 按原始轮次顺序发流式 HTTP 请求，保留 subagent 依赖；trace 及其子任务全空闲时 gap 截断 300 s，全局空闲截断 10 s。单次回放、1 小时测量窗口、随机种子 42。
-- **并发**：H20-3e 测 C8/C32/C64/C128；Ascend 910C 测 C16/C32/C64/C96。
-- **基线**：vLLM-Router 0.1.15（HTTP + 一致性哈希）、Dynamo v1.7.0（gRPC + tokenizer cache + KV-aware routing + session affinity + ThunderAgent 准入）、SMG v1.15.0（gRPC + tokenizer cache + KV-aware routing + session affinity + 全局优先级准入单请求类）。
-- **重要声明**：各系统在 worker 协议、tokenizer 缓存、调度策略上整体不同，**测量无法隔离单一特性的贡献**——这是阅读结论时必须记住的限定。
+- **模型/引擎**：DeepSeek-V4.1-Flash-1017，vLLM 0.32.0 + **DSpark 投机解码**。H20-3e 开启 prefix caching，每 DP rank 最多 32 并发序列、每 batch 8,192 token；Ascend 910C 用 vLLM-Ascend 0.32.0 + **W4A8 量化**。
+- **硬件**：两集群各 2 台服务器。H20-3e 每台 8 GPU × 140GB；Ascend 910C 每台 16 die × 64GB。
+- **并行**：H20-3e 每节点 TP4×DP2（共置时两节点都跑 P+D；分离式一节点 P、一节点 D）；Ascend 910C 仅共置，每节点 DP4×TP4。
+- **负载**：AgentX Full（`semianalysis_cc_traces_weka_062126`），393 源会话、98,827 模型请求，按原始轮次顺序流式 HTTP 回放，保留 subagent 依赖；trace 全空闲时 gap 上限 300s，整体空闲上限 10s。单次回放、1 小时测量窗口、seed 42。
+- **并发**：H20-3e C8/C32/C64/C128；Ascend 910C C16/C32/C64/C96。
+- **基线**：vLLM-Router 0.1.15（HTTP + 一致性哈希）、Dynamo v1.7.0（gRPC + ThunderAgent）、SMG v1.15.0（gRPC + 全局优先级准入）。
 
-### 4.2 Colocated 结果
+> ⚠️ 原文明确声明：**这些是完整配置对比，worker 协议、tokenizer 缓存、调度策略同时变化，无法隔离单一特性的贡献**。这是阅读时最需要注意的方法论限制。
 
-**吞吐**：两平台最大增益都出现在 C64。
+### 4.2 共置 P/D 关键发现
 
-- H20-3e C64：**1,788.05 tok/s**，+5.51% vs 0.1.15、+12.41% vs Dynamo、+1.50% vs SMG。C8 与 SMG 实质打平（356.88 vs 356.23，差 0.18%）。C128 与 0.1.15 打平（1,854.10 vs 1,851.55，+0.14%），但比 Dynamo 高 3.32%、比 SMG 高 3.45%；一小时内比 0.1.15 多完成 140 个请求，但每请求输出 token 少约 16 个。
-- Ascend 910C C64：**994.85 tok/s**，+25.47% vs 0.1.15（792.93）、+5.87% vs Dynamo（939.67）、+19.91% vs SMG（829.68）。C32 与 SMG 差距仅 0.58%。
-- **C96 全体退化**：四系统 TPOT 均值升至 C64 的 2.5–3.4 倍；E2E 增量中 **93%–94% 发生在首 token 之后**。vLLM-Router 的 TPOT 从 63.72 → 216.49 ms，完成请求数 5,300 → 3,442，平均响应 676 → 599 token，吞吐跌至 572.67 tok/s。这是典型的过载拐点。
+**吞吐**：两平台最大增益均出现在 **C64**。
+- H20-3e C64：**1,788.05 tok/s**（+5.51% / +12.41% / +1.50%）。C8 与 SMG 实质持平（356.88 vs 356.23，差 0.18%）。C128 与 0.1.15 持平（1,854.10 vs 1,851.55，+0.14%），但比 Dynamo +3.32%、SMG +3.45%；**多完成 140 个请求**，每请求输出 token 少约 16 个。
+- Ascend 910C C64：**994.85 tok/s**（+25.47% / +5.87% / +19.91%）。C32 与 SMG 仅差 0.58%。
+
+**过载拐点（C96 on Ascend）**：四系统均退化，平均 TPOT 升至 C64 的 **2.5–3.4 倍**；**93%–94% 的 E2E 增量发生在首 token 之后**。vLLM-Router 平均 TPOT 63.72 → 216.49ms，完成请求 5,300 → 3,442，平均响应 676 → 599 token，吞吐降至 572.67 tok/s。这说明**高并发下瓶颈从 prefill/排队转移到 decode 侧**。
 
 **延迟**：
+- H20-3e C128：平均 E2E **69.47s**（比 0.1.15 -1.71%、Dynamo -6.02%、SMG -3.80%）；P99 比 Dynamo 高 0.76s。
+- Ascend 910C C64：平均 E2E **38.31s**（-26.45%），P99 **-33.39%**；13.78s 节省中 **12.71s 来自首 token 之后的生成阶段**。比 Dynamo 平均 E2E -12.43%、SMG -19.05%；P99 277.81s vs Dynamo 315.47s、SMG 325.13s。
 
-- H20-3e C128：E2E 均值 **69.47 s**，-1.71% / -6.02% / -3.80%（vs 0.1.15 / Dynamo / SMG）；P99 比 Dynamo 高 0.76 s。
-- Ascend 910C C64：E2E 均值与 P99 分别低 **26.45%** 与 **33.39%**；E2E 从 52.09 → 38.31 s，**省下的 13.78 s 中有 12.71 s 来自首 token 之后的生成阶段**。E2E 比 Dynamo 低 12.43%、比 SMG 低 19.05%；P99 277.81 s vs Dynamo 315.47 s、SMG 325.13 s。
-- **TTFT**：H20-3e 上 SMG 在 C8/C32/C64 最低（C32：1.03 vs 1.17 s）；C128 时 vLLM-Router 最低，**15.65 s，比 0.1.15 低 26.26%**。Ascend 910C 上 vLLM-Router 的 TTFT 在四档并发下比 0.1.15 低 **12.00%–33.35%**；C64 从 3.21 → 2.14 s（比 Dynamo 低 16.23%、比 SMG 低 26.04%）；C16 时 SMG 最低（914 ms vs 938 ms）。
-- **TPOT**：C64 时 vLLM-Router 在两平台均为最低（Ascend 910C：63.72 ms，比 0.1.15 低 30.46%、比 Dynamo 低 14.89%、比 SMG 低 20.64%）。但 H20-3e C128 时 vLLM-Router 的 TPOT 最高（65.31 ms vs 0.1.15 的 57.86 ms）——**首 token 提前 5.58 s，剩余 token 多花 4.37 s，净省 1.21 s**。这是"用 TPOT 换 TTFT"的显式权衡。
+**TTFT**：
+- H20-3e：SMG 在 C8/C32/C64 平均 TTFT 最低（C32: 1.03s vs 1.17s）；**C128 时 vLLM-Router 最低（15.65s，比 0.1.15 -26.26%）**。
+- Ascend 910C：vLLM-Router 平均 TTFT 比 0.1.15 低 **12.00%–33.35%**；C64 从 3.21s 降至 2.14s（比 Dynamo -16.23%、SMG -26.04%）；C16 时 SMG 最低（914ms vs 938ms）。
 
-### 4.3 匹配请求分析（Figure 13，C128，6,727 个匹配请求）
+**TPOT 的权衡**：H20-3e C128 时 vLLM-Router 平均 TPOT **最高（65.31ms vs 0.1.15 的 57.86ms）**——首 token 早到 5.58s，但剩余 token 多花 4.37s，净 E2E 仍短 1.21s。**这是"用 decode 换 TTFT"的显式权衡**。Ascend C64 则相反：TPOT 63.72ms，比 0.1.15 -30.46%。
 
-按 `source_trace_id` + `conversation_id` + `turn_index` 匹配，主 Agent 与各 subagent 的轮次分别计数、等权：
+**匹配请求分析（6,727 条，按 source_trace_id + conversation_id + turn_index 匹配）**：
+- **1,232 条首轮**：vLLM-Router 四项统计全最低——均值 14.54s、P50 9.58s、P95 44.18s、P99 65.00s。**对比 Dynamo 均值 37.85s，差 23.31s（-61.6%）**。
+- **5,495 条 follow-up**：vLLM-Router 均值最低（17.40s，0.1.15 为 22.03s）与 P99 最低（85.10s）；Dynamo P50 最低（6.19s），SMG P95 最低（44.47s）。
+- **间隔分组**：短间隔（≤10s，1,502 条）Dynamo 均值最低（15.56s vs 17.72s）；**长间隔（>60s，228 条）vLLM-Router 最低（24.27s）**——与 Progress-TTL 的设计意图一致（长间隔场景下保留/恢复策略价值最大）。原文提醒两组请求不同，不能隔离 gap 时长的影响。
 
-- **1,232 个首轮**：vLLM-Router 四项统计全部最低——均值 **14.54 s**、P50 9.58、P95 44.18、P99 65.00。对比 Dynamo 首轮均值 37.85 s，**差 23.31 s（61.6%）**。
-- **5,495 个后续轮**：vLLM-Router 均值最低（**17.40 s**，0.1.15 为 22.03 s）且 P99 最低（85.10 s）；Dynamo P50 最低（6.19 s），SMG P95 最低（44.47 s）。
-- **按间隔分组**（主 Agent 后续轮）：≤10 s 组 1,502 个请求，Dynamo 均值最低（15.56 vs vLLM-Router 17.72 s）；>60 s 组 228 个请求，vLLM-Router 最低（24.27 s）。原文明确提醒：两组请求不同，**不能据此隔离 gap 时长的影响**。
-- **队列分解**：四副本平均运行序列数 107.03 → **118.73**；引擎队列均值 19.58 → **8.52 s**，网关准入另加 5.63 s，总排队估算 **14.14 s（约 -28%）**。
-- **机制归因**：vLLM-Router 把 program 准入与放置分离，按并发、剩余 prefill 工作、潜在前缀复用对 eligible 副本排序；0.1.15 用一致性哈希。两者在 C128 的前缀命中率都接近 95%，但后续轮 TTFT 均值从 22.03 → 17.40 s。相对 SMG，vLLM-Router 的"一次准入覆盖多轮"使后续轮无需重新排队——**5,495 个匹配后续轮贡献了总 TTFT 差异的约 65%**。
+**排队分解（H20-3e C128）**：四副本平均运行序列 118.73（0.1.15 为 107.03）；**引擎排队 19.58s → 8.52s**，网关准入另加 5.63s，总排队估算 **14.14s（约 -28%）**。
 
-### 4.4 Disaggregated 结果（H20-3e）
+**机制归因**：
+- vs Dynamo：vLLM-Router **把程序准入与放置解耦**——Dynamo 的 ThunderAgent 偏好"活跃程序已分配 token 最少"的副本，KV selector 在该副本合格时服从它；vLLM-Router 则按"并发数 + 剩余 prefill 工作 + 潜在前缀复用"排序。最大 TTFT 改善出现在首轮（-61.6%）。
+- vs SMG：SMG 逐请求准入，达全局 in-flight 上限时 follow-up 也要等；vLLM-Router 一次准入覆盖多轮，保留期内无需重新准入。5,495 条 follow-up 上 17.40s vs 20.26s，**贡献了全部匹配请求 TTFT 差异的约 65%**。
 
-- **吞吐**：C128 达 **2,275.10 tok/s**，+2.28% vs 0.1.15、+9.63% vs Dynamo、+1.27% vs SMG。C64 时 SMG 最高（1,979.58 vs 1,954.79）。C8/C32 吞吐与 SMG 差距在 1% 内。
-- **延迟**：C128 时 E2E 均值与 P99 均最低（**56.20 s / 266.56 s**），均值 -8.86% / -19.04% / -9.24%。但 C8/C32/C64 时 vLLM-Router 的 P99 E2E 高于全部三个基线；C64 时 SMG 的 E2E 均值最低（21.84 vs 22.36 s）。
-- **TTFT**：四档并发下均值均最低；C128 为 **37.64 s**（0.1.15 41.30、Dynamo 51.90、SMG 44.17），P99 高于 Dynamo。
-- **TPOT**：C8/C32/C64 时比 0.1.15 高 7.8%–9.6%；C128 反转（20.65 vs 21.73 ms），但 Dynamo/SMG 仍快约 1 ms/token——此时 TTFT 的收益覆盖了 TPOT 的代价。
-- **P 侧均衡**：C128 时两配置 P 侧前缀命中率都接近 95%，但 **P 队列长度平均绝对差从 29.22 降到 9.33（-68.1%）**；比 Dynamo 小 40.8%（Dynamo 开 soft affinity 时 6,093 对相邻请求全部固定同一 P）。引擎队列：P 侧 29.27 → 14.88 s，D 侧 6.98 → 1.58 s；但网关新增等待估算 16.87 s（含 1.97 s 准入 + 14.90 s 等 D 接收 in-flight）。总排队估算 33.33 vs 36.25 s，客户端 TTFT 净降 3.66 s。7,252 个匹配请求的 E2E 均值短 6.88 s（56.095 vs 62.978 s）。
-- **D 侧并发**：vLLM-Router 平均 43.80 运行序列（Dynamo 37.91、0.1.15 45.78）——原文明确指出**并发序列数本身不能预测更高吞吐**。
-- **派发决策统计**：同一 D 槽位竞争时，按重算成本选择 5,262 次，按等待时间选择 1,593 次。
+### 4.3 分离式 P/D 关键发现（H20-3e）
 
-### 4.5 消融视角的间接证据
-
-原文未做严格单特性消融（已声明），但可提取的贡献度线索：
-
-1. **L1 分词缓存**：mock worker 实验隔离出前端耗时 58–70 ms → 3.2–3.5 ms，TTFT 中位降 46.8%–49.0%——**这是纯 CPU 侧收益，与推理时间无关**。
-2. **Program 级准入（一次准入覆盖多轮）**：相对 SMG 的 TTFT 差异中约 **65%** 来自 5,495 个后续轮。
-3. **准入与放置解耦**：相对 Dynamo 的最大 TTFT 改善出现在**首轮**（37.85 → 14.54 s，-61.6%）。
-4. **Prefill Progress + 每轮重选 P**：P 队列长度差 -68.1%，是 disaggregated 下 TTFT 改善的主因。
-5. **Progress-TTL**：无独立数字，但它是"保留期内免重新准入"能成立的前提。
+- **TTFT**：四个并发级别下 vLLM-Router 平均 TTFT 均最低。C128：**37.64s** vs 0.1.15 41.30s、Dynamo 51.90s、SMG 44.17s（P99 高于 Dynamo）。
+- **吞吐**：C128 **2,275.10 tok/s**（+2.28% / +9.63% / +1.27%）；C64 时 SMG 最高（1,979.58 vs 1,954.79）。
+- **E2E**：C64 SMG 最低（21.84s vs 22.36s）；C8/C32/C64 vLLM-Router 的 P99 E2E 高于三个基线；**C128 时 vLLM-Router 平均与 P99 均最低（56.20s / 266.56s）**，平均 E2E 比 0.1.15 -8.86%、Dynamo -19.04%、SMG -9.24%。
+- **TPOT**：C8/C32/C64 比 0.1.15 高 7.8%–9.6%；C128 反转（20.65 vs 21.73ms），但 Dynamo/SMG 仍快约 1ms/token——**低 TTFT 抵消了生成阶段的额外耗时**。
+- **P 侧均衡（核心机制验证）**：C128 下两者 P 侧 prefix hit rate 都接近 95%，但 **P 队列长度平均绝对差从 29.22 降到 9.33（-68.1%）**；比 Dynamo 小 **40.8%**（Dynamo 开 soft affinity 后 6,093 对相邻请求全落同一 P）。
+- **排队分解**：P 引擎排队 29.27 → 14.88s，D 引擎排队 6.98 → 1.58s；但新增网关等待估算 **16.87s**（含 1.97s 程序准入 + 14.90s 等目标 D 接受 in-flight 请求）。总排队估算 33.33s vs 36.25s。客户端 TTFT 净降 3.66s。
+- **D 侧并发**：vLLM-Router 平均 43.80 运行序列 vs Dynamo 37.91、0.1.15 45.78——**并发序列数本身不预测吞吐**（原文明确结论）。
+- **派发决策统计**：请求竞争同一 D 槽位时，**5,262 次按重算成本选择、1,593 次按等待时间选择**——印证"成本优先 + 防饥饿"双规则都在生效。
 
 ---
 
@@ -252,57 +244,40 @@ $$\text{Expected net benefit} = P(\text{next turn arrives before expiry}) \times
 
 ### 5.1 适用场景
 
-- **多轮 Agent / 工具调用型负载**：编码 Agent、深度研究 Agent、带 subagent 的任务编排——特征是长共享前缀（>128k token 重叠）、轮间间隔重尾（79.3% ≤ 10 s 但 12.3% 的长间隔占 89.2% 时间）。
-- **高并发 + 长上下文**：C64–C128 区间收益最大；C8 低并发下与基线基本打平（甚至 SMG 的 TTFT 更低），说明**该机制的价值随并发升高而放大**。
-- **P/D 分离部署**：收益尤其明显（E2E -19% vs Dynamo），因为"P 每轮重选 + D 保持亲和"的组合在分离架构下才能同时拿到负载均衡与缓存复用。
-- **异构硬件**：Ascend 910C 上 +25.47% 吞吐说明机制不依赖 NVIDIA 特性（但需 W4A8 量化与 vLLM-Ascend 支持）。
-- **RL 多轮 rollout**（原文展望）：少数长轨迹拖慢整个 batch，可用轨迹级进度 + 副本负载做调度。
+**最适合**：
+1. **长上下文多轮 Agent（Coding / Deep Research / Computer Use）**：前缀重叠 > 90%、增量 < 2k token、轮间间隔呈重尾分布——这正是 Progress-TTL 与 KV 感知路由的甜点区。
+2. **中高并发（C64 附近）**：两平台吞吐峰值都在 C64；C8 时与 SMG 持平（调度收益被低竞争掩盖），C96+ 时被 decode 侧饱和吞没。
+3. **分离式 P/D 部署**：P 每轮可换、D 钉住的设计，在保持 D 侧 KV 复用的同时重新分配 prefill——这是分离式架构下"既要复用又要均衡"的唯一可行解。
+4. **异构硬件**：Ascend 910C 上 +25.47% 吞吐、-26.45% E2E 的收益甚至大于 H20-3e，说明该调度层**与硬件解耦**，对国产算力集群落地价值高。
+5. **RL 多轮 rollout**（原文展望）：少数长轨迹拖慢整批，可按轨迹级进度 + 副本负载调度后续请求。
+
+**不太适合**：单轮/短上下文请求为主、并发极低（C8 以下）、或 KV 缓存无法跨轮保留（如每轮强制换副本）的场景。
 
 ### 5.2 潜在代价与局限性
 
-1. **TPOT 可能变差**：H20-3e C128 colocated 下 TPOT 65.31 ms 为四系统最高（vs 0.1.15 的 57.86 ms）；disaggregated C8–C64 下 TPOT 高 7.8%–9.6%。这是"用生成阶段换首 token"的显式取舍，**对 TPOT 敏感的流式交互场景需谨慎**。
-2. **P99 尾延迟不总是最优**：disaggregated C8/C32/C64 下 P99 E2E 高于全部基线；colocated C128 下 P99 比 Dynamo 高 0.76 s。均值改善不等于尾部改善。
-3. **网关侧新增排队**：disaggregated 下网关等待估算 16.87 s（含 14.90 s 等 D 槽位），把引擎队列的收益部分转移到了网关。**总排队估算依赖各阶段计数器覆盖的请求集合略有不同，原文明确标注为 estimate**。
-4. **依赖 worker 侧能力与补丁**：Prefill Progress 需 vLLM 含 #68044 且用 Rust gRPC frontend；Prefill Bypass 需 D 声明本地 prefill 支持并自行执行 KV 预算检查；实验配置还用了 per-request prefill progress 与 local KV budget check 的 worker 补丁（虽已合入 main）。
-5. **KV 事件可靠性要求**：ZeroMQ 事件序号空洞会使索引失效并触发 replay；分层缓存需按搬运成本打折；混合注意力（sliding-window / linear / compressed sparse）要求严格对齐规则，**取所有 cache group 都能恢复的最长前缀**——实现复杂度高，且依赖与 worker 规则完全一致。
-6. **超参数需校准**：`token_capacity_per_dp_rank` 需按引擎上报的每 rank KV 容量填（示例 131072）；`max_acting_ttl_seconds` 默认 10 s；Progress-TTL 依赖对数正态拟合，历史不足时直接 pause。原文展望中明确提到要做**在线调参**（用排队延迟、缓存复用、吞吐动态调整准入上限、保留期与放置权重）。
-7. **过载拐点陡峭**：Ascend 910C C96 时四系统 TPOT 升至 2.5–3.4 倍，vLLM-Router 吞吐从 994.85 跌至 572.67 tok/s——调度优化不能消除容量上限，只能推迟拐点。
-8. **实验严谨性限定**：单次回放、随机种子 42、1 小时窗口；各系统整体配置不同，**无法隔离单特性贡献**；原文自己也把 C8 的 0.18% 差距、C128 的 0.14% 差距视为"practical ties"。
+1. **网关侧排队转移**：分离式 C128 下网关等待估算 16.87s（其中 14.90s 在等 D 槽位），总排队仅从 36.25s 降到 33.33s——**收益主要来自"排队位置更合理"而非"排队总量大幅减少"**。客户端 TTFT 净收益 3.66s 远小于引擎侧 P 排队的 14.39s 降幅。
+2. **TPOT 可能变差**：H20-3e 共置 C128 的 TPOT 是四系统最高（65.31ms）；分离式 C8–C64 比 0.1.15 高 7.8%–9.6%。**对 TPOT 敏感（流式体验、SLA 按 token 计费）的场景需重新权衡**。
+3. **P99 尾延迟不总是最优**：分离式 C8/C32/C64 的 P99 E2E 高于全部基线；共置 C128 的 P99 比 Dynamo 高 0.76s。**均值改善不等于尾部改善**。
+4. **实验方法论限制**：原文自陈——完整配置对比，**无法隔离单一特性贡献**；单次回放、1 小时窗口、seed 42，小差异应视为"实际持平"；总排队为各阶段未取整均值之和，覆盖的请求集合略有不同，属**估算值**。
+5. **硬件/版本前提**：分离式需 backported NIXL fix；Prefill Progress 需含 #68044 的 vLLM build + Rust gRPC 前端；Prefill Bypass 需 D 侧声明本地 prefill 支持并自行执行 token 预算检查；KV 事件依赖 ZeroMQ 且**序号空洞会触发索引失效与 replay**（可靠性依赖事件通道）。
+6. **配置复杂度**：需标定 `token_capacity_per_dp_rank`（每 DP rank 的 KV 容量 token 数）、映射 metrics endpoint、关闭 batch-gain 准入（分离式）等；`max_acting_ttl_seconds` 默认 10s 是经验值，需按负载调优。
+7. **正确性边界**：混合注意力下"最长可恢复前缀"受全注意力连续性、滑窗、线性注意力 checkpoint 对齐、CSA 压缩比对齐共同约束——**调度器必须严格复刻 worker 规则**，否则会出现"以为命中、实际重算"的静默退化。
 
 ### 5.3 给推理 Infra 工程师的启发
 
-1. **调度粒度是新的性能杠杆**。当单请求级优化（FlashAttention、量化、投机解码）接近边际收益递减时，把调度对象从 Request 提升到 Program/Trajectory，能解锁跨轮复用与负载均衡的联合优化空间。**先问"我的调度器看得见未来几轮吗"**。
-2. **准入与放置解耦**是通用范式：准入管"逻辑容量与公平性"，放置管"每轮实时负载与缓存亲和"。二者生命周期不同（准入可跨轮，放置可每轮变），强行耦合（如 Dynamo 的 ThunderAgent 偏好被 KV selector 尊重）会牺牲首轮 TTFT。
-3. **把收益与代价折算到同一单位（时间）**。Progress-TTL 的 `P(到达) × T_recompute − T_retention` 与 colocated 的 `(未缓存 token + 剩余 prefill) × 放置后请求数` 都是"统一度量"的范例——比多目标加权打分更可解释、更易调参。
-4. **别忽略 CPU 侧**。L1 分词缓存把前端从 58–70 ms 压到 3.2–3.5 ms、TTFT 降近一半，说明在 GPU 优化到极致后，**tokenizer 与 chat template 渲染是下一个瓶颈**。用 Rust crate 本地化 + 前缀级缓存是低成本高回报的改造。
-5. **缓存索引要"打折"与"对齐"**。分层 KV 按搬运成本打折、混合注意力按各 cache group 可恢复性取交集——**"以为命中"比"未命中"更危险**，因为它会导致错误的放置决策。
-6. **保留期是资源承诺，不是免费午餐**。等待工具的 program 仍占 active-program 名额；用平均保留时间度量这个机会成本，并用对数正态拟合自适应，比固定 TTL 更稳健。
-7. **区分"缓存命中率"与"有效复用率"**。C128 下两配置命中率都 ~95%，但队列时间差 2.3 倍——**命中率是必要非充分指标**，真正要看的是"命中后是否还要排队"以及"缺失 KV 的传输/重算成本"。
-8. **为过载设计降级路径**。C96 的陡峭退化提示：调度器应有明确的过载信号（TPOT 突增、完成请求数下降）与降级策略（缩短 TTL、收紧准入、优先短请求），而不是让系统自由落体。
+1. **调度粒度要匹配负载的"程序性"**：Agent 的天然单位是 Program 而非 Request。**一次准入覆盖多轮**是 follow-up TTFT 改善 65% 贡献的来源——这是最值得抄的设计。
+2. **"命中率"是滞后指标，"排队时间"才是真指标**：95% 命中率下仍有 19.58s 排队。监控体系应把 **engine queue time / gateway admission time / P 队列长度绝对差** 作为一等指标。
+3. **准入与放置必须解耦**：Dynamo 的失败模式（准入偏好锁死放置）导致首轮 TTFT 37.85s。**先筛容量，再按"剩余工作 + 复用收益"排序**是更稳健的两段式。
+4. **用代价模型统一异构量纲**：把"复用收益"和"负载成本"都折算成**时间**（Progress-TTL 的期望净收益公式、共置的 score 公式），是处理多目标权衡的通用范式——比加权打分更可解释、更易调参。
+5. **TTL 要自适应而非固定**：对轮间间隔拟合对数正态分布，按概率 × 重算成本 − 占用成本选最优 TTL。这个思路可直接迁移到任何"资源预留 vs 重算"场景（如 KV 卸载、连接池、批处理窗口）。
+6. **前端不是免费的**：L1 tokenizer 缓存把前端从 58–70ms 压到 3.2–3.5ms，TTFT 降近一半。**长上下文 Agent 场景下，CPU 侧分词是常被忽视的一等瓶颈**。
+7. **分离式架构下"P 可动、D 钉住"**：这是同时满足复用与均衡的关键不变量。配合 Prefill Progress 流式上报（而非静态估算）与 D 侧本地 prefill 绕过，能把 P 队列长度差压掉 68.1%。
+8. **防饥饿与防插队要同时存在**：成本优先派发 + 等待阈值后最老请求优先 + 连续轮次上限让位一次——三条规则共同保证公平性，缺一不可。
+9. **绑定不等于驻留**：会话亲和只保证"优先回原副本"，不钉住 KV block。**复用仍取决于前缀匹配与 block 驻留**——这个语义边界必须在文档和监控中讲清楚，否则运维会误判。
 
 ---
 
-**一句话收尾**：这篇博客的价值不在于某个单点技巧，而在于它示范了**如何把"多轮 Agent 推理"这个新负载形态，翻译成一套可计算、可调参、可落地的调度语言**——Program 生命周期、KV 事件索引、时间成本模型、Progress-TTL 四者咬合，才让"95% 缓存命中却仍排队 19.58 秒"这个反直觉现象被真正消解。对推理 Infra 工程师而言，最值得带走的不是配置参数，而是这套**"把未来需求显式建模进当前决策"**的方法论：当负载从"独立请求流"变成"有状态、间歇性、长共享前缀的程序流"时，调度器的视野必须从"这一秒的队列"扩展到"这个任务接下来几十轮的到达分布与缓存驻留"。这也是 vLLM-Router 把调度对象命名为 **Program** 而非 Session 的深意——它调度的不是一个连接，而是一段有进度、有依赖、有生命周期的工作。
-
----
-
-### 附：落地检查清单（可直接对照部署）
-
-| 检查项 | 要求 / 建议值 | 依据 |
-|---|---|---|
-| 每轮携带同一 `Program ID` | `vllm_xargs.agentic_context.program_id`（如 `task-1:agent-1`） | 跨轮关联准入状态与亲和绑定 |
-| 启用 prefix caching + KV events | gRPC worker 必须开启 | KV-aware 路由与索引的前提 |
-| `token_capacity_per_dp_rank` | 填引擎上报的每 rank KV 容量（示例 131072） | 容量估算与 headroom 检查 |
-| `metrics_base_urls` | 每个 worker 映射到其 HTTP metrics 端点 | 实时负载与 KV 使用量上报 |
-| `global_queue` | colocated 建议 `true` | 新/恢复 program 共享队列，负载变化时可重选放置 |
-| `binding_strategy` | `kv_aware` | 首轮按容量+负载分散，后续轮按复用+剩余工作排序 |
-| `max_acting_ttl_seconds` | 默认 10 s，按工具调用分布校准 | Progress-TTL 上限 |
-| disaggregated 额外项 | 静态 gRPC worker + NIXL pull；P/D 均 `--policy kv_aware`；关闭 batch-gain 准入；可选 `--enable-prefill-progress`（P 侧，需含 #68044 的 vLLM build + Rust gRPC frontend）；D 侧声明本地 prefill 支持并自执行 KV 预算 | Prefill Progress 与 Prefill Bypass |
-| 过载监控 | 盯 TPOT 突增、完成请求数下降、P99 E2E | C96 拐点经验 |
-
----
-
-**（报告完）**
+**总结**：这篇博客的价值不在于某个单点优化，而在于示范了**如何把"多轮 Agent 的程序性"作为一等公民引入推理调度层**：Program ID 串联生命周期、Progress-TTL 做期权式资源保留、KV 事件索引做近实时复用估算、Prefill Progress 做流式负载修正。在 95% 命中率仍排队 19.58s 的反直觉现象背后，是"调度粒度错配"这一根本问题——而 vLLM-Router 给出的答案是：**把请求变成程序，把排队变成放置**。
 
 ---
 
@@ -314,56 +289,70 @@ $$\text{Expected net benefit} = P(\text{next turn arrives before expiry}) \times
 
 # 深度阅读报告：vLLM Ascend 插件架构演进——从厂商分支到原生插件
 
-> **原文**：*From Vendor Forks to Native Plugins: Inside vLLM Ascend's Plugin Architecture and Evolution*（vLLM Official Blog, 2026-12-28）
-> **定位**：这不是一篇“跑分型”论文，而是一篇**异构硬件后端如何在不 fork 上游的前提下深度接入推理引擎**的架构工程总结。它的价值在于把“插件钩子应该放在哪一层”这个抽象问题，拆成了可复用的六层扩展点契约。
+> 原文：vLLM Official Blog，2026-12-28，作者为 vLLM 官方团队（vllm-ascend 维护者）
+> 代码基线：vllm-ascend `cf929ec` + 上游 vLLM `a29e776`；示例镜像 `quay.io/ascend/vllm-ascend:v0.30.0.post2`
 
 ---
 
 ## 1. 核心导读与一句话洞察 (TL;DR)
 
-**核心问题**：昇腾（Ascend）NPU 要在 vLLM 上跑出原生性能，历史上只有两条路——要么维护一个长期落后上游数月的厂商 fork（`vllm-ascend` 早期形态），要么在 `vllm` 核心代码里塞满 `if is_npu` 分支。前者带来巨大的 rebase 债务，后者污染上游。同时，前沿模型（DeepSeek-V4/V4.1-Flash、GLM-5.3-Flash、Qwen4、Kimi K3.1、MiniMax-M3 及 MTP/DSpark/DFlash 投机解码器）需要 **Day-0** 支持，而上游不可能为每个新模型边界都预留钩子。
+**一句话洞察**：这篇博客讲的不是某个单点性能突破，而是**"硬件后端如何在不 fork 推理引擎核心的前提下，把 NPU 的融合算子、异构 KV Cache 布局、静态图回放和集合通信全部"插"进 vLLM V1 引擎"**——它把 2025 年 5 月 vLLM 硬件插件 RFC 之后两年的工程演进，沉淀成了一套可复用的**分层扩展点契约**（多进程生命周期钩子 → 算子级 `CustomOp.register_oot` → 复合层 `PluggableLayer` → Triton Dispatcher → KV Cache dtype/spec/placement 三缝 → ACLGraph 静态图）。
 
-**核心创新手段**：把“替换整个子系统”（Worker / AttentionBackend）的粗粒度插件，下沉为**六层细粒度扩展点**，并配合一套**受治理的临时补丁生命周期**：
+**解决的核心问题**：昇腾（310P / Atlas A2 / A3 / A5）跑 vLLM 时，早期只能靠**整子系统替换**（换掉 Worker、换掉 AttentionBackend）或**厂商分支（vendor fork）**，导致两个死结：① 前沿模型（DeepSeek-V4/V4.1-Flash、GLM-5.3-Flash、Qwen4、Kimi K3.1、MiniMax-M3 等）需要 Day-0 支持，但 fork 会带来数月滞后与维护债；② 为了加速一个通用算子（如 RoPE、RMSNorm）而复制上游模型文件，维护成本立刻反弹。
 
-1. `vllm.platform_plugins` / `vllm.general_plugins` 双 entry_points 组，解决 V1 引擎多进程（API Server / EngineCore / Worker 分进程）下的设备上下文泄漏问题；
-2. `@CustomOp.register_oot`：**构造期**类替换（而非仅覆盖 `forward`），支持 `__init__` 额外 buffer 与权重加载后重排；
-3. `PluggableLayer`：跨子模块的**复合层融合**，保住未被切分的张量；
-4. Triton Dispatcher：基于**对象 identity** 的跨模块内核重绑定；
-5. `@register_kv_cache_dtype` + 异构 `KVCacheSpec` + `KVCacheConfigBuilder`：可插拔 KV Cache dtype / 布局 / 分组放置；
-6. `BreakableACLGraphWrapper` / `UpdatableGraph`：**免编译**静态图捕获与原地参数刷新。
+**核心创新手段**：把拦截点**下沉到"所有硬件融合所需输入仍完整共存的最窄边界"**，形成六层插件缝：
 
-**硬核收益**（原文给出的可验证数字/事实）：
-- 单一 `REGISTERED_ASCEND_OPS` 表覆盖 **30+ 核心算子与 PluggableLayer 复合块**，一次 `AscendMMEncoderAttention` 注册即服务 **Qwen2.5-VL、InternViT、FunASR 等数十个视觉/音频模型文件**，并**删除**了原先覆盖整个 `VisionAttention.forward` 的 `patch_qwen2_5_vl.py` 猴子补丁；
-- 支持 **64-NPU Wide-EP** 部署（Atlas 950 SuperPoD 上跑 DeepSeek-V4.1-Flash）；
-- 覆盖 **310P（无 Triton）、Atlas A2/A3、A5** 四代硬件于**同一代码库**；
-- 量化格式覆盖 **W8A8 / W4A8 / W4A4**，KV dtype 覆盖 **fp8 / int8 / mxfp8 / mxfp4 / hif8**；
-- 工程治理侧：上游 PR 上跑**静态 AST 签名 diff 分析**（不编译 C++、不跑 NPU 推理），CI 采用 **main2main 双基线**（pinned release + verified main commit）。
+| 层次 | 扩展点 | 拦截粒度 |
+|---|---|---|
+| 平台/多进程 | `vllm.platform_plugins`（懒加载）+ `vllm.general_plugins`（子进程广播） | 进程级 |
+| 后端选择 | `get_attn_backend_cls()` / `get_moe_backends()` | 后端级 |
+| 单算子 | `@CustomOp.register_oot`（构造期换类） | 算子级 |
+| 复合层 | `PluggableLayer`（保留未切分张量） | 多算子融合级 |
+| 非 Module 内核 | Triton Dispatcher（按对象 identity 重绑定） | 内核级 |
+| KV Cache | `@register_kv_cache_dtype` + `KVCacheSpec` + `KVCacheConfigBuilder` | 内存布局级 |
+| 静态图 | `BreakableACLGraphWrapper` / `UpdatableGraph` | 图段级 |
 
-**一句话洞察**：*插件设计的胜负手不在“能不能替换”，而在“钩子放在哪一层”——原文的判据是：**在所有硬件融合所需输入仍然同时可得的、最窄的边界上拦截**。*
+**硬核收益（原文给出的可验证数字/事实）**：
+- `REGISTERED_ASCEND_OPS` 一张表覆盖 **30+ 核心算子与 PluggableLayer 复合块**，构造期一次性替换；
+- 一个 `AscendMMEncoderAttention` 注册，让 **Qwen2.5-VL、InternViT、FunASR 等数十个视觉/音频模型文件**共享同一 NPU 实现，删掉了原先覆盖整个 `VisionAttention.forward` 的 monkey-patch（`patch_qwen2_5_vl.py`）；
+- 替换 `gumbel_sample` 从**需要 patch 5 个上游模块**（且第 6 个 import 会静默绕过）降为**一张声明式表**；
+- 支持 **64-NPU Wide-EP** 部署（DeepSeek-V4.1-Flash on Atlas 950 SuperPoD）；
+- 静态图走**免编译（compilation-free）**路径，规避模型编译启动延迟与 trace 脆弱性；
+- 治理层面：vLLM Plugin Interface 的 **3 个 committer 中有 2 个同时是 vLLM Ascend committer**——这是"插件契约由后端共同设计"的制度性证据。
+
+> ⚠️ 需要诚实指出：本文是**架构演进与工程实践总结**，原文**未给出端到端吞吐/TTFT/TPOT 的对比数字**（如 vs. GPU 或 vs. 旧 fork 的加速比）。因此本报告第 4 节将聚焦于原文实际提供的"结构性收益指标"与消融式证据（patch 数量、代码复用面、CI 覆盖策略），而非虚构性能数字。
 
 ---
 
 ## 2. 背景痛点与系统瓶颈剖析 (Why It Matters)
 
-### 2.1 为什么“替换 Worker / AttentionBackend”不够
+### 2.1 昇腾跑 vLLM 的四类物理/系统瓶颈
 
-2025 年的粗粒度插件（整块替换 `Worker` 或 `AttentionBackend`）确实让 `vllm-ascend` 走出了 tree，但生产优化立刻暴露缺口：**前沿模型的 Day-0 支持需要独立 out-of-tree 模型定义，而为了加速一个通用算子去复制上游模型文件或 fork runner，维护债又回来了**。这是一个典型的“粒度错配”：
+原文虽以架构叙述为主，但从其列举的定制点可以反推出昇腾 NPU 在标准 vLLM 路径上的具体卡点：
 
-- 粒度太粗（fork runner）→ 上游每次重构 runner 控制流，你都要手工移植；
-- 粒度太细（只覆盖 `forward`）→ 拿不到 `__init__` 阶段的 buffer 分配与权重加载后的重排时机。
+**（1）算子形态与内存布局不匹配（Compute-bound 侧的隐性损失）**
+- 昇腾 Cube 引擎要求权重以 **FRACTAL_NZ 分形布局**存放，而 vLLM 默认的量化 Linear / MoE 权重是行主序或 GPU 友好的布局。W8A8 / W4A8 / W4A4 量化若不做 post-load 权重重排（repack），Cube 利用率会大幅塌陷。
+- RoPE 在昇腾上需要**额外 buffer**（在 `__init__` 阶段分配），而早期 `CustomOp` 只允许后端覆盖 `forward`——构造期状态无处安放。
+- MLA 场景下，上游默认 wrapper 在调用 attention backend **之前**就已经把 KV 投影张量切分、归一化、旋转完毕；而昇腾的融合核 `npu_kv_rmsnorm_rope_cache` 需要**未切分的完整张量**，一次 launch 完成"归一化 `kv_c` + 对 `k_pe` 施加 RoPE + 直接写入 slotted KV cache"。切分点一旦提前，融合机会就永久丢失。
 
-### 2.2 昇腾硬件带来的四类物理约束
+**（2）KV Cache 布局与硬件 payload dtype 强耦合（Memory-bound 侧的浪费）**
+- 标准 GPU KV Cache 假设"每层 K/V 张量形态统一"，或为 Cutlass fp8 kernel 使用裸 `uint8` 存储。昇腾 CANN attention / 稀疏 attention 内核要求：硬件特定 payload dtype、Cube 对齐的 `PA_NZ` 分形块格式、**与数据同址（co-located）的量化 scale**，以及 MLA / SFA(DSA/QSA) / 混合线性注意力 / 投机 drafter 的**多组件 page 拓扑**。
+- 结果：不改分配器就无法表达这些布局；改分配器又会污染 vLLM 核心。
 
-原文虽未用“memory-bound / compute-bound”措辞，但机制描述指向明确的硬件瓶颈：
+**（3）多进程架构下的设备上下文泄漏**
+- vLLM V1 引擎中，前端 API server、EngineCore 调度器、每设备 worker 跑在**独立进程**。若在 API server 进程里 eager 地创建 NPU context，会污染进程状态；而 Python 在 import 期就会求值 `@current_platform.inference_mode()` 这类装饰器，导致平台解析被迫提前。
 
-1. **Cube 引擎的布局约束**：昇腾 Cube 单元要求权重为 **FRACTAL_NZ** 分形布局（KV Cache 侧对应 `PA_NZ`）。这意味着量化 Linear / MoE 层必须在**权重加载之后**做一次 repack，且 repack 结果要绑定到 `csrc/ torch.ops._C_ascend`（aclnn）内核。标准 vLLM 的 `CustomOp` 只允许覆盖 `forward`，**没有 post-load hook**，这是硬阻塞。
-2. **算子融合窗口被上游切碎**：DeepSeek MLA 中，昇腾有融合内核 `npu_kv_rmsnorm_rope_cache`，一次 launch 完成“对压缩 latent KV（`kv_c`）做 RMSNorm + 对位置 key 切片（`k_pe`）做 RoPE + 写入分槽 KV Cache”。但上游默认 MLA wrapper 在调用内层 attention backend 之前，**已经把 KV 投影张量切分、归一化、旋转完毕**——融合窗口在到达插件之前就消失了。这是“单算子边界太窄”的典型。
-3. **KV Cache 的异构性**：GPU 默认假设每层 K/V 张量同构，或 Cutlass fp8 用裸 `uint8` 存储。昇腾 CANN attention / sparse-attention 内核要求：硬件特定 payload dtype、Cube 对齐的 `PA_NZ` 块格式、**与数据同址的量化 scale**、以及跨 MLA / SFA(DSA/QSA) / 混合线性注意力 / 投机 drafter 的**多组件 page 拓扑**。核心 allocator 无法表达这些。
-4. **非 `nn.Module` 路径的逃逸**：采样（`gumbel_sample`）与结构化输出语法掩码（`apply_grammar_bitmask`）直接从 worker loop 调 Triton kernel。Python 的 `from module import func` 在每个导入文件里绑定**局部引用**，替换 `gumbel_sample` 曾需 patch **5 个上游模块**，且上游新增第 6 处 import 会**静默绕过** NPU 实现——这是最阴险的一类回归。
+**（4）静态图与上游 runner 生命周期脱节**
+- 早期昇腾图模式依赖**外部图工具链**（legacy TorchAir adapter），游离在 vLLM runner 生命周期之外；而模型编译式图捕获带来启动延迟与 trace 脆弱性。
 
-### 2.3 多进程与导入期副作用
+### 2.2 之前的方法为什么不够好
 
-V1 引擎中 API Server、EngineCore scheduler、per-device worker 分属不同进程。若 `register()` 在 API Server 进程里就急切创建 NPU 上下文，会污染进程状态；而 `@current_platform.inference_mode()` 这类装饰器在 **import 时**求值，要求平台解析必须延迟。这是“插件发现”本身成为系统瓶颈的一个反直觉点。
+| 旧方案 | 具体缺陷 |
+|---|---|
+| **厂商 fork（vendor fork）** | 落后上游数月；每次上游重构都要手工移植；用户被锁死在分支上 |
+| **整子系统替换（换 Worker / AttentionBackend）** | 能出树，但为加速一个通用算子就要 fork runner 或复制上游模型文件，维护债立刻回来 |
+| **Monkey-patch 散落各处** | 如 `patch_qwen2_5_vl.py` 覆盖整个 `VisionAttention.forward`；`gumbel_sample` 需 patch 5 个模块，新增第 6 个 import 会**静默绕过** NPU 实现（最危险的失效模式：不报错、只降速） |
+| **裸 `uint8` fp8 存储** | 无法表达昇腾所需的 scale 同址、分形块、多组件 page |
 
 ---
 
@@ -371,129 +360,183 @@ V1 引擎中 API Server、EngineCore scheduler、per-device worker 分属不同�
 
 ### 3.1 平台与多进程运行时层：双 entry_points 组
 
+这是整个插件的"地基"，设计精髓在于**懒加载 vs. 广播**的职责切分：
+
 ```python
+# setup.py — 双 entry-point 组
 entry_points = {
-  "vllm.platform_plugins": ["ascend = vllm_ascend:register"],
-  "vllm.general_plugins": [
-    "ascend_kv_connector = vllm_ascend:register_connector",
-    "ascend_model_loader = vllm_ascend:register_model_loader",
-    "ascend_service_profiling = vllm_ascend:register_service_profiling",
-    "ascend_model = vllm_ascend:register_model",
-  ],
+    "vllm.platform_plugins": ["ascend = vllm_ascend:register"],
+    "vllm.general_plugins": [
+        "ascend_kv_connector = vllm_ascend:register_connector",
+        "ascend_model_loader = vllm_ascend:register_model_loader",
+        "ascend_service_profiling = vllm_ascend:register_service_profiling",
+        "ascend_model = vllm_ascend:register_model",
+    ],
 }
+
+# vllm_ascend/__init__.py — 只返回类路径，不初始化 NPU context
 def register():
-    return "vllm_ascend.platform.NPUPlatform"   # 只返回类路径，不建 NPU 上下文
+    return "vllm_ascend.platform.NPUPlatform"
 ```
 
-**设计要点**：
-- `vllm.platform_plugins` 是**惰性平台发现**——只返回类路径字符串，vLLM 把平台解析推迟到首次真实访问，并在隔离子进程测试中校验“导入纯净性”（import purity）。
-- `vllm.general_plugins` 在**每个** spawn 出的 EngineCore / worker 子进程执行前自动调用，注册 KVConnector、权重传输引擎、高吞吐 checkpoint loader（`bigtensorloader` / `netloader` / `rfork`）、服务级 profiling 钩子，以及**惰性**的 out-of-tree `ModelRegistry` 条目。
+**为什么必须这样拆？**
+- `vllm.platform_plugins` 是**懒平台发现**：`register()` 只返回字符串类路径 `"vllm_ascend.platform.NPUPlatform"`，**不在 API server 进程里创建 NPU 设备上下文**。因为 `NPUPlatform` 继承 `vllm.platforms.Platform`，而 Python 在 import 期就会求值 `@current_platform.inference_mode()` 这类装饰器——所以 vLLM 把平台解析**推迟到首次真实访问**，并在隔离的子进程测试里验证"import 纯净性"（import purity）。
+- `vllm.general_plugins` 是**子进程级广播**：在每个 spawn 出来的 EngineCore 与 worker 子进程**开始执行前**自动调用，注册 KVConnector、权重传输引擎、高吞吐 checkpoint loader（`bigtensorloader` / `netloader` / `rfork`）、服务级 profiling 钩子，以及**懒加载的 out-of-tree ModelRegistry 条目**。
 
-`NPUPlatform` 激活后接管配置解析：
-- `pre_register_and_update()`：在参数解析完成前动态注入昇腾量化后端（`--quantization ascend`，走 ModelSlim）与自定义 KV dtype handler；
-- `check_and_update_config()`：把 `--additional-config` 校验为结构化 `AscendConfig`，并绑定 worker、KV cache config builder、scheduler（`--scheduler-cls`）与静态图模式；
-- **`HardwareProfile` / `HardwareCapability`**：用能力查询取代散落的芯片名判断，使 310P（无 Triton）、A2/A3、A5 共用一套代码。这是“可维护性”的关键抽象——例如 `supports(COMPATIBILITY_OP_IMPLEMENTATIONS)` 决定是否覆盖为 310P 兼容子类。
-- 并行与分离式服务：HCCL 设备通信器支持 TP/DP/PP/EP（含 64-NPU Wide-EP），PCP/DCP 支持长上下文；KVConnector 对接 Mooncake 与 HIXL 支撑跨节点 PD 分离。
+**NPUPlatform 的三个内部职责**：
+1. `pre_register_and_update()`：在参数解析完成**之前**动态注入昇腾量化后端（如 `--quantization ascend` via ModelSlim）与自定义 KV-cache dtype handler；
+2. `check_and_update_config()`：把结构化 `--additional-config` 校验成 `AscendConfig`，并绑定 worker、KV cache config builder、scheduler（必要时 `--scheduler-cls`）与静态图模式；
+3. **`HardwareProfile` 语义层**：用能力查询（`HardwareCapability`）**取代散落的芯片名判断**，让同一份代码横跨"无 Triton 的 310P 卡、A2/A3 集群、A5 硬件"。这是很值得抄的工程模式——把 `if chip == "310P"` 这种硬编码升级成 capability 声明。
 
-### 3.2 模型与算子层：三种粒度的拦截
+**扩展并行与 PD 分离**：HCCL 设备通信器支持 TP/DP/PP/EP（含 64-NPU Wide-EP），长上下文走 PCP/DCP（Prefill/Decode Context Parallelism），跨节点 PD 分离通过 KVConnector 对接 Mooncake 与 HIXL。
 
-**（a）算子替换：`@CustomOp.register_oot`（构造期替换）**
+### 3.2 模型与算子层：三级拦截粒度
 
-关键差异在于**时机**：不是覆盖 `forward`，而是在**构造时**把类换成昇腾子类。这样 `__init__` 里的额外 buffer（RoPE 需要）与 post-load 权重 repack（量化 Linear / MoE 需要 FRACTAL_NZ）都能落地。
+**核心设计原则（原文明确表述）**：*"在所有硬件融合所需输入仍完整共存的最窄边界处拦截。"* 这句话是理解整节的关键。
+
+#### 3.2.1 算子替换：`@CustomOp.register_oot`（构造期换类）
+
+早期 `CustomOp` 只允许覆盖 `forward`，但昇腾需要：
+- RoPE 在 `__init__` 分配额外 buffer；
+- 量化 Linear / MoE 需要 **post-load 权重钩子**，把张量重排成绑定到 `csrc/torch.ops._C_ascend`（aclnn）内核的 FRACTAL_NZ 布局。
+
+`@CustomOp.register_oot` 让 vLLM 在**构造期**就换成注册的昇腾子类：
 
 ```python
 REGISTERED_ASCEND_OPS = {
-  "RMSNorm": AscendRMSNorm,
-  "RotaryEmbedding": AscendRotaryEmbedding,
-  "QKVParallelLinear": AscendQKVParallelLinear,
-  "MMEncoderAttention": AscendMMEncoderAttention,
-  "MultiHeadLatentAttentionWrapper": AscendMultiHeadLatentAttention,
-  "MoERunner": AscendMoERunner,
-  # ... 30+ 单算子与 PluggableLayer 复合块
+    "RMSNorm": AscendRMSNorm,
+    "RotaryEmbedding": AscendRotaryEmbedding,
+    "QKVParallelLinear": AscendQKVParallelLinear,
+    "MMEncoderAttention": AscendMMEncoderAttention,
+    "MultiHeadLatentAttentionWrapper": AscendMultiHeadLatentAttention,
+    "MoERunner": AscendMoERunner,
+    # ... 30+ 单算子与 PluggableLayer 复合块
 }
-if get_current_hardware_profile().supports(HardwareCapability.COMPATIBILITY_OP_IMPLEMENTATIONS):
-    REGISTERED_ASCEND_OPS.update({"RMSNorm": AscendRMSNorm310, ...})
+
+if get_current_hardware_profile().supports(
+        HardwareCapability.COMPATIBILITY_OP_IMPLEMENTATIONS):
+    REGISTERED_ASCEND_OPS.update({
+        "RMSNorm": AscendRMSNorm310,
+        "MMEncoderAttention": AscendMMEncoderAttention310,
+        "MoERunner": AscendMoERunner310,
+        # ... 无 Triton 的 310P 兼容子类
+    })
+
 for name, op_cls in REGISTERED_ASCEND_OPS.items():
     CustomOp.register_oot(_decorated_op_cls=op_cls, name=name)
 ```
 
-**收益量化**：`MMEncoderAttention` 被 Qwen2.5-VL、InternViT、FunASR 等数十个视觉/音频模型文件共用，**一次注册**即全部获得 NPU 实现；原先 `patch_qwen2_5_vl.py` 覆盖整个 `VisionAttention.forward` 的补丁被**删除**。
+**收益的量化体现**：`MMEncoderAttention` 被 Qwen2.5-VL、InternViT、FunASR 等**数十个**视觉/音频模型文件共用。上游一旦把 vision RoPE 从"普通函数"提升为标准算子，原先覆盖整个 `VisionAttention.forward` 的 monkey-patch 就能**整块删除**——这是"上游钩子成熟 → 本地 shim 退休"的教科书案例。
 
-**（b）复合层融合：`PluggableLayer`**
+#### 3.2.2 复合层融合：`PluggableLayer`
 
-当单算子边界太窄时，用 `PluggableLayer` 替换**拥有共享权重与状态的复合模块**，把**未被切分的张量**直接喂给融合内核。典型：`MultiHeadLatentAttentionWrapper`（DeepSeek / Kimi MLA）→ 一次 launch 完成 `npu_kv_rmsnorm_rope_cache`；`MoERunner` / `RoutedExperts`；混合线性注意力 `GatedDeltaNetAttention`。
+单算子边界对多算子融合**太窄**。以 DeepSeek MLA 为例：
 
-**（c）非模块内核：Triton Dispatcher**
+- **上游默认路径**：KV 投影张量在进入 inner attention backend 前，已经完成切分 → 归一化 → 旋转；
+- **昇腾融合核 `npu_kv_rmsnorm_rope_cache`**：一次 launch 内完成 ① 归一化压缩 latent KV（`kv_c`）② 对位置 key 切片（`k_pe`）施加 RoPE ③ 直接写入 slotted KV cache 内存。
 
-`NPUPlatform.register_triton_kernel_overrides` 通过**对象 identity 匹配**，在已加载模块与 JIT warmup cache 中重绑定所有引用，从**一张声明式表**完成替换，并支持**原地 launch 参数覆盖**（如 `BLOCK_SIZE` 调优）。这直接消灭了“5 处 patch + 第 6 处静默逃逸”的脆弱性。
+要跨这三步融合而不改 DeepSeek 模型文件，就需要一个**拥有共享权重与状态的复合模块**抽象——`PluggableLayer`。通过同一张 `REGISTERED_ASCEND_OPS` 表注册，vllm-ascend 替换外层复合块：`MultiHeadLatentAttentionWrapper`（DeepSeek / Kimi MLA）、MoE 执行块（`MoERunner`、`RoutedExperts`）、混合线性注意力模块（`GatedDeltaNetAttention`），把**完整未切分张量**直接喂给融合 NPU 内核。
 
-| 扩展钩子 | 拦截范围 | 代表负载 |
-|---|---|---|
-| `get_attn_backend_cls` / `get_moe_backends` | attention backend 选择、MoE backend 注册 | CANN FlashAttention、PagedAttention、paged MLA、Ascend MoE |
-| `CustomOp.register_oot` | 构造期类替换、状态初始化、FRACTAL_NZ 权重重排 | RoPE、RMSNorm、量化 Linear、MMEncoderAttention |
-| `PluggableLayer` | 跨子模块多算子融合，保留未切分张量 | DeepSeek/Kimi MLA wrapper、MoERunner、GatedDeltaNetAttention |
-| Triton Dispatcher | 基于 identity 的覆盖 / launch 调优 | `gumbel_sample`、`apply_grammar_bitmask` |
+> 直觉类比：`CustomOp` 是"换掉一颗螺丝"，`PluggableLayer` 是"换掉整个装配工位，让零件在工位内部不被提前拆散"。
 
-### 3.3 定制 KV Cache：三个上游接缝
+#### 3.2.3 非 Module 内核：Triton Dispatcher
+
+采样（`gumbel_sample`）与结构化输出语法掩码（`apply_grammar_bitmask`）**不在 `nn.Module` 树内**，由 worker 循环直接调用 Triton kernel 与 launch wrapper。
+
+**问题本质**：Python 的 `from module import func` 会在**每个 import 文件里绑定一个本地引用**。所以替换 `gumbel_sample` 要 patch 5 个上游模块，而新增的第 6 个 import 会**静默绕过** NPU 实现。
+
+**解法**：`NPUPlatform.register_triton_kernel_overrides` 通过**对象 identity 匹配**已加载模块与 JIT warmup cache 中的 kernel 对象，从**一张声明式表**重绑定所有引用，同时支持**原地 launch 参数覆盖**（如 `BLOCK_SIZE` 调优）。这个设计同时服务昇腾采样内核与 `apply_grammar_bitmask` 的 CPU launch 参数调优。
+
+#### 3.2.4 治理：受控的过渡期 patch
+
+原文强调**不让 ad-hoc monkey-patch 蔓延**。`vllm_ascend/patch/` 按加载时机分组：
+- **Platform patches**：可包裹 EngineCore 启动、在未指定 scheduler 类时替换默认 scheduler；
+- **Worker patches**：在 worker 初始化时加载。
+
+**Review checklist 强制要求**：作者必须记录 target、rationale、**retirement plan**，在 issue 中跟踪移除，并链接相关上游 PR。这是把"技术债"显式化、可追踪化的关键制度设计。
+
+### 3.3 自定义 KV Cache：三条上游插件缝
+
+这是全文技术密度最高的部分。昇腾需要表达的东西远超"每层 K/V 张量"：
 
 **（1）可插拔 dtype handler（`@register_kv_cache_dtype`）**
-在平台预注册阶段，`kv_cache_dtype_handlers.py` 为 `fp8 / int8 / mxfp8 / mxfp4 / hif8` 注册昇腾 handler。**重新注册 `"fp8"`** 是关键技巧：把存储映射为原生 `torch.float8_e4m3fn` 而非 `torch.uint8`，并返回 `KVQuantMode.CUSTOM`，让昇腾 backend 自行管理量化 payload 与 scale 内核，同时 `--kv-cache-dtype` 的 CLI 校验**原生可用**——即“不破坏标准 vLLM 体验”。
+在平台预注册阶段，`kv_cache_dtype_handlers.py` 为 `fp8`、`int8`、`mxfp8`、`mxfp4`（QSA 用的两值打包 uint8 E2M1 存储）、`hif8` 注册昇腾 handler。关键技巧：**重新注册 `"fp8"`**，把存储映射到原生 `torch.float8_e4m3fn` 而非 `torch.uint8`，并返回 `KVQuantMode.CUSTOM`，让昇腾后端自行管理量化 payload 与 scale 内核——同时 `--kv-cache-dtype` 的 CLI 校验**原生可用**。
 
-**（2）异构 `KVCacheSpec` 与物理视图**
-- `AscendMLAAttentionSpec`：区分 **component-major（`[NoPE][RoPE]`）** 与 **token-interleaved** 两种 MLA page 排布，记录内嵌 scale 维度与 block-stride 寻址；
-- `AscendSFAIndexerCacheSpec`：建模 **TP 复制的稀疏 indexer key/scale cache**——与 MLA 共享逻辑 block ID，但拥有**独立物理区域**；
-- `AscendPackedAttentionSpec`：把多张量 K、V 与 fp32 scale **打包进单个 kernel page**（如 MiniMax-M3 INT8）。
-运行时，attention backend 在统一 backing allocation 上暴露**带 stride 的张量视图**，或启用 `enable_kv_nz` 的 `PA_NZ` 分形布局供 Cube 引擎读取。
+**（2）异构 `KVCacheSpec` 描述符与物理视图**（`kv_cache_interface.py`）
+- `AscendMLAAttentionSpec`：区分 **component-major（`[NoPE][RoPE]`）** 与 **token-interleaved** 两种 MLA page 布局，跟踪内嵌 scale 维度与 block-stride 寻址；
+- `AscendSFAIndexerCacheSpec`：建模 **TP 复制的稀疏 indexer key/scale cache**——与 MLA **共享逻辑 block ID**，但**拥有独立物理区域**；
+- `AscendPackedAttentionSpec`：把多张量 K、V 与 fp32 scale 组件**打包进单个 kernel page**（如 MiniMax-M3 INT8）。
 
-**（3）分组与放置（`AscendKVCacheConfigBuilder`）**
-跨 worker 的 block 预算仍留在 `vllm.v1.core.kv_cache_planning`，分组与物理张量放置委托给 `NPUPlatform.get_kv_cache_config_builder_cls()`。它把异构层划分为**协同的 `KVCacheGroup`**：
+运行时，attention backend 在统一 backing allocation 上暴露**strided tensor view**，或选择 `PA_NZ` 分形 cache 布局（`enable_kv_nz`）供 Cube 引擎读取。
+
+**（3）平台特定分组与放置（`AscendKVCacheConfigBuilder`）**
+跨 worker 的 block 预算仍留在 `vllm.v1.core.kv_cache_planning`，但**分组与物理张量放置**委托给 `NPUPlatform.get_kv_cache_config_builder_cls()`。`AscendKVCacheConfigBuilder` 把异构层划分成协调的 `KVCacheGroup`：
 - 配对 MLA 与 SFA indexer 组；
-- 把 DCP 分片的长上下文 page 与**复制的** sliding-window / Mamba-GDN 递归状态池**同址放置**；
-- 当 page size 匹配时，把 DSpark draft window **别名（alias）**到 target backing page；
-- 为分层稀疏注意力（HiSparse）与逐层 AscendStore offload 计算 host 常驻内存池大小。
+- 把 DCP 分片的长上下文 page 与复制的 sliding-window / Mamba-GDN 递归状态池**同址放置**；
+- 当 page size 匹配时，把 DSpark draft window **别名（alias）**到 target backing page 上；
+- 为分层稀疏注意力（HiSparse）与逐层 AscendStore offload 规划 **host 常驻内存池**。
 
-**为什么这很重要**：page 几何、TP/DCP 分片规则、host/device 驻留全部被**编码进 cache plan**，于是 KVConnector（Mooncake / HIXL / AscendStore）可以直接从 `KVCacheConfig` 元数据规划逐层 TP 切片、component-major 原始 page 拉取、稀疏/逐层 offload，**无需在 scheduler 里硬编码模型形状**。
+**为什么这很重要**：因为 page geometry、TP/DCP 分片规则、host/device 驻留性都被**捕获进 cache plan**，KVConnector（Mooncake / HIXL / AscendStore）可以直接从 `KVCacheConfig` 元数据规划逐层 TP 切片、raw component-major page 拉取、稀疏或逐层 offload——**无需在 scheduler 里硬编码模型形状**。这是"元数据驱动"替代"形状硬编码"的典型胜利。
 
-### 3.4 静态图层：免编译 ACLGraph 重放
+### 3.4 静态图层：免编译 ACLGraph 回放
 
-- **`BreakableACLGraphWrapper`**：继承上游 `BreakableCUDAGraphWrapper`，在 `ModelAclGraphManager` 内于**运行时动态切分并捕获**静态 NPU 执行段，段间以 eager callback 衔接——**避免模型编译启动延迟与 trace 脆弱性**，并可对捕获段跑 CANN `super_kernel_optimize()`。DeepSeek-V4、DeepSeek-V4.1-Flash、GLM-5.3-Flash **默认**走此路径。
-- **`ACLGraphWrapper` + `UpdatableGraph`**：接入 `NPUPlatform.get_static_graph_wrapper_cls()`，用 `torch.npu.NPUGraph` 捕获重放；`UpdatableGraph` 通过 `torch.npu.graph_task_update_begin/end` 在**专用 update stream** 上**原地刷新全图 attention 任务参数**，无需重新捕获。
-- **动态异步 EPLB**：复用上游 `EPLBController` 控制面，插入 HIXL **单边（one-sided）**专家传输与**原地路由表更新**，实现**零 host 同步停顿**。
+**（1）`BreakableACLGraphWrapper`（免编译）**
+在 `ModelAclGraphManager` 内继承上游 `BreakableCUDAGraphWrapper`，在**运行时动态**切分并捕获静态 NPU 执行段，围绕 eager callback 断开，从而**避免模型编译式启动延迟与 trace 脆弱性**；可选在捕获段上跑 CANN `super_kernel_optimize()`。DeepSeek-V4、DeepSeek-V4.1-Flash、GLM-5.3-Flash 等前沿模型**默认**直接跑在 `BreakableACLGraphWrapper` 上。
 
-### 3.5 与上游锁步：双轨 Day-0 与 CI 护栏
+**（2）`ACLGraphWrapper` + 原地 `UpdatableGraph` 刷新**
+接入 `NPUPlatform.get_static_graph_wrapper_cls()`，通过 `torch.npu.NPUGraph` 捕获与回放；用 `UpdatableGraph`（在专用 update stream 上调用 `torch.npu.graph_task_update_begin/end`）**原地刷新全图 attention 任务参数，无需重新捕获**。
 
-**双轨 bring-up**：
-1. *快速 out-of-tree 孵化*：`ModelRegistry.register_model`（`ascend_model`）注册惰性架构覆盖，过渡性 runtime shim 隔离在 `vllm_ascend/patch/`，并附**上游 PR 计划**；
-2. *契约上收*：模式稳定后与 `#sig-extensible-hardware` 合作把干净契约上游化并**退役本地 shim**。`register_oot`、`PluggableLayer`、`register_kv_cache_dtype`、`KVCacheConfigBuilder` 均属此类；Triton Dispatcher 同时服务昇腾采样内核与 `apply_grammar_bitmask` 的 CPU launch 参数调优。**vLLM Plugin Interface 的三位 committer 中有两位同时是 vLLM Ascend committer**——这是接口共设计的组织保障。
+**（3）动态异步 EPLB**
+复用上游 `EPLBController` 控制面，插入 HIXL **单边（one-sided）expert 传输**与**原地路由表更新**，实现**零 host 同步停顿**。
 
-**CI 护栏**：
-- *上游 PR 静态接口分析*：`tests/e2e/vllm_interface` 中的兼容性分析器做**快速 AST 签名与 override diff**，不编译 C++、不跑 NPU 推理，在 code review 阶段就暴露接口破坏；
-- *main2main 双基线 CI*：同时跑 pinned release 与 verified upstream main。原文给的实证案例很有说服力——当 vLLM 把新请求 KV block ID 打包进 `int32` 数组时，调用方仍可通过兼容 property 读 `block_ids`，但**构造请求的昇腾 scheduler 必须适配新的存储格式**，单基线 CI 抓不到这类问题。
+### 3.5 与上游保持同步：双轨 Day-0 + 跨仓 CI
 
-**下一步：Model Runner V2 的“数据就绪契约”**
-MRV2 是 `vllm-ascend` 定制最重的部分。原文要摆脱二选一：脆弱的**位置式回调**（上游重排内部步骤即漂移）vs **完全独立 runner fork**（手工移植特性）。方向是把契约定义在**数据就绪与同步时机**上：投机解码（MTP / DSpark）中 NPU 可能拒绝 draft token，只需**乐观序列长度上界**的 host 代码可立即在 CPU 继续、不阻塞流水线；而需要**拒绝后精确长度**的消费者，则在 NPU 同步完成后按更新后的 batch 顺序读取。把这些**值不变量与时序不变量**写进共享单测，上游即可自由演进 runner 控制流。
+**双轨 Day-0 bring-up 循环**：
+1. **快速出树孵化**：通过 `ModelRegistry.register_model`（`ascend_model`）注册懒加载架构覆盖，把过渡性 runtime shim 隔离在 `vllm_ascend/patch/` 并附带上游 PR 计划；
+2. **把共享钩子"毕业"进上游**：执行模式稳定后，与 `#sig-extensible-hardware` 合作上游化干净契约并退休本地 shim。`register_oot`、`PluggableLayer`、`register_kv_cache_dtype`、`KVCacheConfigBuilder` 都是这样诞生的。
+
+**跨仓 CI 护栏**：
+- **上游 PR 上的静态接口分析**：`tests/e2e/vllm_interface` 中的兼容性分析器，**不编译 C++ 内核、不跑完整 NPU 推理**，只做快速 AST 签名与 override diff，在 code review 阶段就暴露接口破坏；
+- **双基线 CI（main2main）**：同时针对**固定 vLLM release** 与**已验证的上游 main commit** 跑全套测试；独立 PR 检查可用覆盖率数据选择受影响测试。
+
+**为什么必须双基线？** 原文给了具体例子：当 vLLM 把新请求的 KV block ID 打包进 `int32` 数组时，调用方仍可通过兼容性 property 读 `block_ids`，但**构造 request 的昇腾 scheduler 必须适配新的存储格式**——只测 release 会漏掉这类"上游 main 已变、release 未变"的窗口期破坏。
+
+**下一步：Model Runner V2 的"数据就绪契约"**
+原文坦承 Model Runner 是 vllm-ascend 定制最重的部分，正在摆脱"脆弱的位置回调（上游重排内部步骤就漂移）"与"完全独立 runner fork（需手工移植特性）"的二选一，转向**围绕数据就绪性与同步时机定义的行为契约**。
+
+具体例子（投机解码 MTP / DSpark）：NPU 可能**拒绝** draft token。只需要**乐观序列长度上界**的 host 代码可以立刻在 CPU 上继续，**不阻塞流水线**；而需要**拒绝后精确长度**的消费者，则在 NPU 同步完成后按更新后的 batch 顺序读取。把这些"值不变量 + 时机不变量"编码进共享单元测试，上游就能自由演进 runner 内部控制流而不破坏 vllm-ascend。
 
 ---
 
 ## 4. 实验评估与 Benchmark 关键发现 (Numbers & Ablations)
 
-需要坦白：**本文是架构演进博客，不含端到端吞吐/TTFT/TPOT 对比表**，也没有传统意义上的 ablation study。可提取的“硬数字与可验证事实”如下：
+> **重要说明**：本文为架构演进总结，**未提供端到端吞吐 / TTFT / TPOT / 显存占用的对比数字**。以下为原文实际给出的**结构性收益指标**与**消融式证据**，请勿将其误读为性能 benchmark。
 
-| 维度 | 具体内容 |
-|---|---|
-| 硬件平台 | 310P（Triton-free）、Atlas A2、Atlas A3、A5；Atlas 950 SuperPoD（64-NPU Wide-EP） |
-| 模型规模/家族 | Qwen3.6-35B-A3B（示例命令，TP=4 + EP，`--max-model-len 32768`）；DeepSeek-V4 / V4.1-Flash、GLM-5.3-Flash、Qwen4、Kimi K3.1、MiniMax-M3；投机 drafter：MTP / DSpark / DFlash；多模态：Qwen2.5-VL、InternViT、FunASR |
-| 量化覆盖 | 权重 W8A8 / W4A8 / W4A4（FRACTAL_NZ）；KV dtype：fp8 / int8 / mxfp8 / mxfp4（QSA 用双值打包 uint8 E2M1）/ hif8 |
-| 算子注册规模 | `REGISTERED_ASCEND_OPS` 覆盖 **30+** 单算子与 PluggableLayer 复合块 |
-| 复用收益 | 一次 `AscendMMEncoderAttention` 注册服务**数十个**视觉/音频模型文件；删除 `patch_qwen2_5_vl.py` 整函数级补丁 |
-| 版本锚点 | 镜像 `quay.io/ascend/vllm-ascend:v0.30.0.post2`；实现细节基于 `cf929ec` + 上游 `a29e776` |
-| 治理指标 | 上游 PR 静态 AST 分析（零编译、零 NPU 推理）；main2main 双基线 CI；Plugin Interface 3 位 committer 中 2 位来自 Ascend |
+### 4.1 硬件与模型覆盖
 
-**“消融式”的因果归因**（原文隐含的贡献排序）：
-1. **`@CustomOp.register_oot` 的构造期替换**贡献最大——它同时解锁了 `__init__` buffer 与 post-load FRACTAL_NZ repack，是量化 Linear/MoE 能跑 Cube 内核的前提；
-2. **`PluggableLayer`** 是 MLA 融合内核（`npu_kv_rmsnorm_rope_cache`）从“不可用”到“可用”的唯一路径，属于**能力型**而非**加速型**贡献；
-3. **Triton Dispatcher** 的贡献是**消除静默回归**（从 5 处 patch 到 1 张表），属于可靠性收益；
-4. **`KVCacheConfigBuilder`** 的贡献是**解耦**——让 KVConnector 无需硬编码模型形状，直接决定 PD 分离与 offload 的可扩展性。
+- **硬件平台**：310P（无 Triton 的兼容卡）、Atlas A2、Atlas A3、A5；Atlas 950 SuperPoD 上支持 **64-NPU Wide-EP**（DeepSeek-V4.1-Flash）。
+- **模型规模/类型**：MoE 为主（Qwen3.6-35B-A3B 示例，TP=4 + EP + 32K context）；前沿模型 DeepSeek-V4、DeepSeek-V4.1-Flash、GLM-5.3-Flash、Qwen4、Kimi K3.1、MiniMax-M3；投机 drafter MTP、DSpark、DFlash；多模态 Qwen2.5-VL、InternViT、FunASR。
+- **软件栈**：CANN、TorchNPU、vLLM、vllm-ascend 四元兼容矩阵，每 release 附带验证。
+
+### 4.2 结构性收益（可量化的"代码面"指标）
+
+| 指标 | 改造前 | 改造后 |
+|---|---|---|
+| 单算子/复合块注册 | 分散 monkey-patch | **1 张表，30+ 条目** |
+| `gumbel_sample` 替换 | patch **5 个**上游模块，第 6 个 import 静默绕过 | **1 张声明式表**，按 identity 全量重绑定 |
+| 视觉/音频 attention | 覆盖整个 `VisionAttention.forward` 的 patch | **1 个 `AscendMMEncoderAttention`** 服务数十个模型文件 |
+| 静态图 | 外部 TorchAir 工具链，游离于 runner 生命周期 | 内置 `BreakableACLGraphWrapper`，**免编译** |
+| 上游同步 | fork 滞后数月 | 双基线 CI + 上游 PR 静态 AST 接口分析 |
+| 治理 | 无 | patch 必须带 retirement plan + issue + 上游 PR 链接 |
+
+### 4.3 消融式证据（哪个子模块贡献最大）
+
+原文没有传统 ablation table，但通过"**删掉了什么**"给出了等价证据：
+
+1. **`MMEncoderAttention` 标准化 → 删除 `patch_qwen2_5_vl.py`**：这是"上游钩子成熟度"直接决定"本地 shim 数量"的最清晰证据。**钩子粒度越细，shim 越少**。
+2. **`PluggableLayer` 的引入动机**：若只有 `CustomOp`（单算子边界），MLA 的 `npu_kv_rmsnorm_rope_cache` 融合**根本无法实现**——因为张量在进入 backend 前已被切分。这说明**复合层钩子是融合类优化的必要条件**，而非锦上添花。
+3. **Triton Dispatcher 的引入动机**：`from module import func` 的本地绑定语义导致"patch 数量随上游 import 数线性增长且失效静默"。这是**非 Module 路径**必须独立机制的直接证据。
+4. **双基线 CI 的必要性**：`int32` block ID 打包案例证明**单基线（只测 release）会漏检**——这是 CI 策略的消融论证。
 
 ---
 
@@ -501,354 +544,171 @@ MRV2 是 `vllm-ascend` 定制最重的部分。原文要摆脱二选一：脆弱
 
 ### 5.1 适用场景
 
-- **异构加速器厂商 / 自研芯片团队**：需要在不 fork 上游的前提下交付 Day-0 模型支持与原生内核性能。本文的六层钩子清单可直接当作**接入 checklist**。
-- **多代硬件共存的长期维护团队**：`HardwareProfile` / `HardwareCapability` 的能力查询模式，是把“芯片名 if-else”重构为可演进抽象的范本（310P 无 Triton 的兼容子类覆盖是很好的示范）。
-- **需要 PD 分离 / 分层 KV offload / 稀疏注意力的长上下文服务**：`KVCacheSpec` + `KVCacheConfigBuilder` 的“把几何与驻留编码进 plan”思路，对任何非均匀 KV 布局（MLA、混合线性注意力、投机 draft window 别名）都适用。
-- **高频上游 rebase 的插件仓库**：静态 AST 接口分析 + main2main 双基线 CI 是低成本高回报的工程实践。
+- **国产加速器 / 非 NVIDIA 后端接入 vLLM**：本文的分层钩子清单几乎可以直接当作**硬件后端接入 checklist**（平台懒加载 → 后端选择 → 算子 → 复合层 → 非 Module 内核 → KV Cache → 静态图）。
+- **需要 Day-0 支持前沿模型**的推理服务：out-of-tree `ModelRegistry` + 受控 patch 目录，让新架构（稀疏注意力、host-memory lookup table 如 Engram、专用 drafter）不必等上游重构。
+- **异构 KV Cache 拓扑**场景：MLA + 稀疏 indexer + 混合线性注意力 + 投机 draft 共存的长上下文服务，`KVCacheSpec` + `KVCacheConfigBuilder` 的元数据驱动模式尤其适用。
+- **PD 分离 / 大规模 EP**：Mooncake / HIXL / AscendStore 的 KVConnector 集成，以及 64-NPU Wide-EP。
 
 ### 5.2 潜在代价与局限性
 
-1. **临时补丁的治理成本是真实的**：`vllm_ascend/patch/` 按加载时机分组（platform patch 可包 EngineCore 启动并替换默认 scheduler；worker patch 在 worker 初始化时加载），要求作者**文档化 target / rationale / retirement plan**、在 issue 中跟踪移除、关联上游 PR。这套流程本身需要人力，且“退役”依赖上游 hook 落地节奏——**Day-0 速度与上游收敛之间存在结构性张力**。
-2. **`register_oot` 是构造期全局替换，语义侵入性强**：一旦某算子被替换，所有模型共享该实现，调试时“为什么这个模型行为不同”的定位成本上升；`REGISTERED_ASCEND_OPS` 的 30+ 条目也意味着**升级上游算子签名时需同步维护一张大表**。
-3. **Triton Dispatcher 依赖 identity 匹配**：若上游把 kernel 包一层 wrapper、或做 JIT 缓存键变更，identity 匹配可能失效——虽然比 `from x import f` 稳健得多，但仍非零风险。
-4. **静态图仍是“可断图”而非全图**：`BreakableACLGraphWrapper` 在 eager callback 处切段，意味着**段间仍有 host 侧开销**；`UpdatableGraph` 的原地刷新只覆盖 attention 任务参数，其他动态量仍需重捕获或走 eager。
-5. **MRV2 数据就绪契约尚未定型**：原文明确说“仍在探索如何表达每块数据何时就绪”，这是当前架构的**开放边界**——位置式回调的漂移问题在 MRV2 完全落地前依然存在。
-6. **硬件前提假设**：依赖 CANN / aclnn 内核、HCCL 通信、`torch.npu.NPUGraph`、`super_kernel_optimize()` 等昇腾专有能力；`PA_NZ`、`FRACTAL_NZ`、mxfp4 双值打包等布局是硬件绑定的，**不可跨后端复用**。
+1. **过渡期 patch 的持续维护成本**：即使有 retirement plan 与 issue 跟踪，`vllm_ascend/patch/` 仍是技术债蓄水池。原文坦承这是"Day-0 交付速度 vs. 长期上游收敛"的**刻意权衡**，而非已解决问题。
+2. **对上游钩子成熟度的强依赖**：`MMEncoderAttention` 案例说明——上游不暴露钩子时，后端只能覆盖整个 `forward`；钩子粒度直接决定 shim 数量。这意味着**后端团队必须投入人力参与上游 co-design**（原文提到 3 个 Plugin Interface committer 中 2 个来自 Ascend，这既是优势也是**人力前提**）。
+3. **硬件能力分叉**：310P 需要一整套 `*310` 兼容子类（无 Triton），`HardwareProfile` 虽把芯片名判断收敛成 capability 查询，但**兼容实现本身仍需维护**。
+4. **静态图的边界条件**：`BreakableACLGraphWrapper` 是"免编译"路线，靠运行时动态切分捕获段；`UpdatableGraph` 的原地参数刷新依赖 `torch.npu.graph_task_update_begin/end` 与专用 update stream——**这些是 NPU 运行时特性假设**，换硬件/换 CANN 版本可能失效。
+5. **MRV2 数据就绪契约尚未落地**：原文明确说"仍在探索如何表达每块数据何时就绪"，这是**开放问题**，不是已交付能力。乐观上界 vs. 精确长度的双消费者模型需要共享单元测试支撑，工程复杂度不低。
+6. **缺少端到端性能数据**：本文无法回答"这套插件架构相比旧 fork 到底快多少"。对做容量规划的 Infra 工程师，需要另行查阅 vllm-ascend 的 benchmark 报告。
 
-### 5.3 给推理 Infra 工程师的启发
+### 5.3 给推理 Infra 工程师的设计启发
 
-1. **“最窄边界”原则**：拦截点应选在**所有硬件融合所需输入仍同时可得的最窄边界**。MLA 的例子说明：一旦上游把张量切分/归一化/旋转做完，融合窗口就永久关闭——**钩子位置是架构决策，不是实现细节**。
-2. **区分“构造期”与“执行期”扩展点**：只覆盖 `forward` 的插件体系无法支撑需要额外 buffer 与权重后处理的硬件。设计插件 API 时，**构造期 hook 与 post-load hook 应是一等公民**。
-3. **用能力查询替代硬件枚举**：`HardwareCapability` 让“310P 无 Triton”这类差异变成一次 `supports()` 判断，而非散落的条件分支——这是多代硬件长期共存的可维护性根基。
-4. **把“临时”制度化**：允许 monkey-patch，但强制**加载时机分组 + 退役计划 + 上游 PR 关联**。这比“禁止 patch”（导致交付延迟）和“放任 patch”（导致技术债爆炸）都更现实。
-5. **CI 要测“两个基线”**：只测 pinned release 会漏掉上游 main 的存储格式/控制流变更（`int32` block ID 案例）；只测 main 会引入噪声。**双基线 + 静态 AST diff** 是插件仓库的最优成本结构。
-6. **把不变量写进共享单测，而非写进回调顺序**：MRV2 的“数据就绪契约”思路——用**值不变量 + 同步时序不变量**替代位置式回调——是任何深度定制 runner 的后端都应借鉴的长期解。
-7. **KV Cache 的“计划与执行分离”**：把 page 几何、分片规则、host/device 驻留编码进 `KVCacheConfig`，让 connector 从元数据推导行为，**避免在 scheduler 里硬编码模型形状**——这对任何需要 PD 分离或分层 offload 的系统都是可迁移的设计。
-
----
-
-**结语**：这篇文章的真正贡献不是某个内核加速比，而是给出了一份**“异构后端如何与快速演进的上游引擎共生”的完整工程方法论**：六层钩子契约 + 受治理的补丁生命周期 + 双基线 CI + 数据就绪契约的下一步。对推理 Infra 工程师而言，它最值得抄的不是代码，而是**钩子放置的判据**与**临时补丁的退役纪律**。
+1. **"最窄边界拦截"原则**：*在所有硬件融合所需输入仍完整共存的最窄边界处拦截*。这条原则可直接迁移到任何后端适配——先问"我的融合核需要哪些张量同时在场"，再决定钩子层级（算子 / 复合层 / 后端）。
+2. **构造期换类 > 运行期改 forward**：`@CustomOp.register_oot` 在构造期替换类，让 `__init__` 分配 buffer、post-load 重排权重成为可能。**只覆盖 forward 的钩子设计是有缺陷的**。
+3. **用 capability 查询取代芯片名硬编码**：`HardwareProfile` + `HardwareCapability` 让一份代码横跨多代硬件，避免 `if chip == ...` 的指数级分支爆炸。
+4. **按 identity 重绑定，而非按名字 patch**：Triton Dispatcher 的"对象 identity 匹配 + 声明式表"解决了 Python `from x import f` 的本地绑定陷阱。**任何需要替换非 Module 函数的系统都该抄这个模式**。
+5. **把技术债显式化**：patch 目录按加载时机分组 + 强制 retirement plan + issue 跟踪 + 上游 PR 链接。**没有退休计划的 patch 就是永久债**。
+6. **元数据驱动替代形状硬编码**：把 page geometry、分片规则、host/device 驻留性捕获进 `KVCacheConfig`，让 KVConnector 从元数据规划，而不是在 scheduler 里写死模型形状。
+7. **双基线 CI 是跨仓协作的最低成本护栏**：release 基线保证稳定性，main 基线提前暴露窗口期破坏；配合**静态 AST 接口分析**（不编译、不跑推理）在 PR review 阶段就拦住接口破坏——这是跨仓项目性价比极高的投入。
+8. **用"数据就绪契约"替代"位置回调"**：当上游内部步骤会重排时，位置回调必然漂移。把"值不变量 + 时机不变量"编码进共享测试，是让 fork 与回调都退休的长期解。
 
 ---
 
-### 精读 3：2KB Token：直接注意力于共享跨层 KV Cache
-- **英文原标题**: The 2KB Token: Attending Directly to a Shared Cross-Layer KV Cache
-- **来源 / 类型**: arXiv (paper) | **细分方向**: KV Cache 与长上下文优化
+**结语**：这篇博客的真正价值不在某个数字，而在于它把"硬件后端如何与推理引擎共生"这件事，从**艺术（monkey-patch 与 fork）**推进到了**工程（分层契约 + 治理 + CI 护栏）**。对正在做国产硬件推理落地的团队，它提供的不只是一份昇腾适配记录，更是一份**可复用的插件化架构蓝图**。
+
+---
+
+### 精读 3：LEND：超长上下文投机解码只需一个读者
+- **英文原标题**: LEND: Ultra-Long-Context Speculative Decoding Needs Only One Reader
+- **来源 / 类型**: arXiv (paper) | **细分方向**: 投机采样与解码加速
 - **综合评分**: 7.72 (AI 价值分: 9.2 / 热度分: 3.5)
-- **原文链接**: https://arxiv.org/abs/2612.40502
+- **原文链接**: https://arxiv.org/abs/2612.45079
 
-# 《The 2KB Token》深度阅读与详细讲解报告
+# LEND 深度阅读报告：超长上下文投机解码只需一个读者
 
-> **论文**：The 2KB Token: Attending Directly to a Shared Cross-Layer KV Cache（arXiv:2612.40502，Lucian Bicsi）
-> **一句话定位**：把每个 token 在全部层上的 K/V 压成一个 **2KB 的 int4 共享码**，并让注意力**直接在码空间里算**（永不还原 bf16），从而在精度近乎无损的前提下把长上下文解码容量放大 **56–84×**、解码速度反超 FlashDecoding bf16。
+> 论文：*LEND: Ultra-Long-Context Speculative Decoding Needs Only One Reader*（arXiv 2612.45079）
+> 作者：Xiaolin Lin, Jingcun Wang, Kai-Chiang Wu, Bing Li, Grace Li Zhang（TUDa-HWAI）
 
 ---
 
 ## 1. 核心导读与一句话洞察 (TL;DR)
 
-**核心问题**：长上下文推理的真正瓶颈是 **KV Cache 的 HBM 容量与带宽**，而不是算力。以 Qwen3-4B（36 层）为例，一个 token 的 bf16 K/V 占 **147 KB**（Llama-3.1-8B 为 131 KB，Qwen3-32B 为 262 KB）；一条 32k 序列就要 4.7 GB。24GB 的 L4 在 Qwen3-4B 上并发到 **B=4** 就 OOM（Llama-3.1-8B 只能 B=2），96GiB 的 RTX PRO 6000 在 Qwen3-32B 上只能跑 **5 条** 32k 序列。即便装得下，每生成一个 token 都要把数 GB 的 KV 从 HBM 流一遍，算力大量空转。
+**一句话洞察**：投机解码的 drafter 根本不需要自己"读"长上下文——目标模型已经读完了全部输入，drafter 只需**借用目标模型的一组注意力头（reader）**去查询目标模型的 KV Cache，就能在 4K 训练长度下泛化到 1M 输入，且自身 KV Cache 恒定不变。
 
-**核心创新（三件套）**：
-1. **跨层共享 2KB int4 码**：所有层的 K/V 归一化到统一度量后，编码进同一个 $r=4096$ 维、16 级奇整数网格 $\mathcal{Q}_{16}$ 的 int4 向量（2 字节打包 2 个坐标 → 2048 B/token），相对 bf16 原始压缩 **64–128×**。
-2. **码空间直接注意力（零物化）**：利用解码线性性，把 key 解码器折进 query、把 value 解码器折进输出，注意力**从不把 K/V 还原成 bf16**——这是 MLA 的"事后、跨层、int4 泛化"，可套在任意预训练 GQA 模型上且**权重全冻结**。
-3. **全局 + 环形扇区分片（Global + Cyclic Sector Sharding）**：每层只读写 2KB 码中的 $r_{\text{layer}}=1536$ 个坐标（$g=256$ 全局 + $b=1280$ 环形局部），把每层逻辑读量降到 **1.5 KB/token（比 bf16 低 2.67×）**，同时把 codec 矩阵缩小 2.67×。
+**核心问题**：并行 drafter（DFlash / DSpark 等）在长输入上接受率崩塌（4K 时 5.37 tokens/step → 128K 时 1.16），因为它们在短序列上训练、却要自己 attend 全部输入位置；而长上下文训练昂贵、数据稀缺，滑动窗口方案又丢弃了远端上下文。
+
+**核心创新**：LEND（Learn Near, Borrow Far）——每个 draft 层只用自己的权重 attend 最近 $W=128$ 个 token（near read），远端上下文则通过**冻结拷贝的目标模型某一组注意力头**（reader）读取目标 KV Cache（far read），并用 near read 计算的门控（gate）调节 far read 的注入强度。Reader 在 128K 上选定一次，即可服务所有 draft 层直到 1M。
 
 **硬核收益**：
-- **精度**：Qwen3-4B 在 8 任务 LongBench 保留 **99.30%** bf16，32k RULER **97.1%**；叠加 50% SnapKV 到 **1KB/token（144×）** 仍有 **99.37%**；Llama-3.1-8B **98.83%** 且 32k RULER 全 needle 任务 **100%**；64 层 Qwen3-32B 在同样 2KB 预算下 LongBench **100.59%**（49.62 vs 49.33）、32k RULER 四任务全 **100.0%**。
-- **速度**：L4 上 32k 解码端到端比 FlashDecoding bf16 快 **1.06–1.32×**（Qwen3-0.6B 达 1.44×），注意力内核比"逐层重建 K/V"快 **7.9–9.0×**；Blackwell 上 B=4 即反超 bf16，峰值吞吐 **2.10–2.87×**。
-- **容量**：L4 上 Qwen3-4B 支持 **169 条** 32k 并发（5.41M tokens，峰值吞吐 2.96×），Llama-3.1-8B **79 条**（7.84×）；96GiB Blackwell 上 Qwen3-4B **1064 条**（34.05M tokens，583.0 tok/s，56× batch），Qwen3-32B **336 条**（10.75M tokens，160.3 tok/s，84× batch，2.87× 峰值吞吐）。
+- Qwen3.5-4B 上，LendSpark 在 20 个 32K–1M 长输入集上平均 **4.91 tokens/step**（DSpark 1.87，LongSpark 3.36，长上下文训练版 3.73）；1M 处仍保持 **3.97–4.31**（DSpark 1.18–1.62）。
+- SGLang 实测：32K–1M 解码加速 **3.1–3.4×**（Qwen3.5-4B）/ **3.3–3.6×**（9B），而 DSpark 在 128K 反而降到 **0.8–0.9×**（比目标模型单独跑还慢）。
+- 显存：Qwen3.5-4B 上 LEND drafter 的 KV Cache 恒为 **2.5 MiB**，DSpark 在 1M 时需 **20 GiB**。
+- 训练成本：仅用 ≤4K 序列训练，无需稀疏目标模型，无需长数据。
 
 ---
 
 ## 2. 背景痛点与系统瓶颈剖析 (Why It Matters)
 
-**物理瓶颈是 Memory-bound**。Decode 阶段每步只算一个 token 的注意力，算术强度极低，性能完全由"每步从 HBM 读多少 KV 字节"决定。bf16 下每层每 token 读 $2H_{kv}d \times 2 = 4096$ B（Qwen3 的 $H_{kv}=8, d=128$），36 层就是 147 KB/token——这就是为什么 batch 一大就撞带宽墙。
+### 2.1 长上下文解码的物理瓶颈
 
-**现有三条路线各有硬伤**：
+Agent 场景下输入可达百万 token（代码库、工具返回、多轮历史），而 decode 每步只产 1 个 token 却要读整个输入的 KV Cache——这是典型的 **Memory-bound（HBM 带宽受限）** 场景。投机解码通过"小模型提议 $k$ 个 token、大模型一次验证"把步数压缩，但前提是 drafter 的接受率（tokens accepted per step）足够高。
 
-- **逐层量化（KIVI、KVQuant）**：每层独立压到 ~2 bit/value，算上 group scale 实际只有 **5–8×**。它完全没碰"跨层冗余"这块最大的肥肉——相邻层的 KV 高度相关，逐层压等于把同一份信息重复存了 36 遍。
-- **Token 驱逐（StreamingLLM、H2O、SnapKV）**：靠丢 token 凑预算，但后续 query 一旦需要被丢的上下文就崩。它和"压缩保留 token"是正交的（本文正是靠正交性叠加到 1KB）。
-- **已有跨层压缩（KVTC、PiedPiperKV）**：压缩率能到 20–45×，但**解码变慢**。KVTC 是"仅存储"——必须先把熵编码的 cache 解回 bf16 才能做注意力；PiedPiperKV 逐层在线重建 K/V，解码比 bf16 **慢 1.6–2.3×**。根因是：**压缩省了 HBM 容量，却没省 HBM 读带宽，甚至因为解压计算/中间物化而更慢**。
+### 2.2 并行 drafter 在长输入上的三重困境
 
-**本文要回答的尖锐问题**：能不能让一个 token 只占 2KB，**精度追平 bf16，同时解码还更快**？作者指出一个关键陷阱：如果每层把完整 2KB 码读两遍（一遍算 score、一遍算 value），就是 4KB/token/layer，**和 bf16 的 4KB 一模一样**，带宽优势归零——这正是"稠密码空间注意力仍略慢于 FlashDecoding"的原因。破局点必须是**每层读得更少**（第 2.2 节的环形分片），而不是只把码变小。
+论文把现有方案归纳为三条路，每条都有硬伤：
+
+1. **自建全量 KV Cache（DFlash / DSpark 默认）**：drafter 用自己的 K/V attend 每个输入位置。训练在 4K 上，推理到 128K 时接受率从 5.37 掉到 1.16——因为 drafter 的注意力只在训练长度内"见过"远端上下文。更糟的是，drafter 的 KV Cache 随输入线性膨胀：Qwen3.5 本身是混合模型（3/4 层用 linear attention 压缩 KV），drafter 却把它**重新放大 62.5%**，1M 时额外吃掉 20 GiB。
+2. **长上下文训练（LongSpec / DFlash+LongAlign）**：能提升接受率，但训练昂贵、长数据稀缺，且**超过训练长度后依然衰减**——论文 Table 5 显示 DSpark 用 64K 序列加训 3 epoch 后，32K 达 4.35，但 128K 掉到 3.09、1M 掉到 2.79，几乎退化回 4K 滑动窗口的水平（2.69）。
+3. **滑动窗口 / 摘要（Windowed-MTP、DLite、LongSpark）**：成本恒定，但丢弃远端上下文。LongSpark 读目标 Cache 的近期窗口 + 学习 query 生成的全局摘要，接受率卡在 2.88–4.00，且摘要是有损压缩。
+
+### 2.3 关键观察：目标模型已经"读完了"
+
+目标模型（如 Qwen3.5）本身经过长上下文训练，其 KV Cache 里已经存有全部输入的 K/V。论文的核心洞察是：**drafter 缺的不是"读的能力"，而是"读的位置"**——只要借用目标模型里那组擅长检索的注意力头（retrieval heads，Wu et al. 2025），drafter 就能以零训练成本获得 1M 级别的远端读取能力。
 
 ---
 
 ## 3. 核心架构与关键技术深潜 (How It Works)
 
-方法分四步：**(1) 归一化 → (2) 共享码 + 分片编码 → (3) 折叠投影 + 融合内核 → (4) KL 自蒸馏训练**。
+### 3.1 发现：目标模型存在一个"Reader"
 
-### 3.1 缓存预处理：RoPE 均值剥离 + 白化（Section 2.1）
+在 RULER needle 任务上（输入中一句话含答案），测量目标模型写答案时各组注意力头对 needle 句的注意力占比。由于 GQA 中多个 query head 共享一个 KV head，论文以 **KV head group** 为单位打分。在 128K 上排名第一的组，在 4K/128K/1M 上均领先：
 
-不同层的 K/V 尺度差异巨大，且 key 常带一个被位置旋转的大常数偏置。压缩前必须把它们拉到**统一度量**，否则某一层/某个 head 会霸占共享码的比特预算。三步：
+- Qwen3.5-4B 上，该组对 needle 的注意力占比为 **0.82（4K）/ 0.79（128K）/ 0.71（1M）**——输入膨胀 256 倍，注意力几乎不衰减。
+- 该组在 Qwen3.5 上是 layer 19 的 KV head 3（共 4 个 query head）；MiniCPM5-15B-A2.5B 上是 layer 20 的 KV head 1 的 4/16 个 query head。
 
-1. **减去旋转后的 key 均值**。一个 RoPE 前的常数向量 $\mu_{\ell,h}$ 经旋转后变成位置相关的大向量 $R_{p_t}\mu_{\ell,h}$。在覆盖 $[0, S_{\text{pos}})$ 的校准文本上估计
-$$\mu_{\ell,h}=\frac{1}{N}\sum_t R_{p_t}^{\top}k_{t,\ell,h}$$
-编码前减掉 $R_{p_t}\mu_{\ell,h}$，**不把比特浪费在位置的已知函数上**；解码时 $q^{\top}R_{p_t}\mu_{\ell,h}$ 用三角加法解析补回（每 64-token tile 只需算 $d/2$ 个 sin/cos）。
+**关键验证（Section 3.3）**：drafter 用自己的 hidden state 经冻结的 reader query 投影 $W^Q_{s,g}$ 生成 query，去读目标 Cache 中该组的 K/V（称为 far read）。结果：从 draft layer 2 起就能命中 needle（注意力占比 0.43–0.96，均匀读取仅 ≤0.01）；layer 3/4 在 1M 时达 **0.88 / 0.80**，甚至超过目标模型自身的 0.71。Layer 1 的 query 来自 mask token embedding（无输入信息），far read 接近均匀——这解释了为何 reader 应放在 layer 2 之后。
 
-2. **按注意力用法加权方向**。key 误差 $\delta k$ 造成的期望 logit 平方误差是 $\delta k^{\top}A_{K,\ell,h}\delta k$，其中 $A_{K,\ell,h}=\sum_{g=1}^{G}\mathbb{E}[q_{\ell,h,g}q_{\ell,h,g}^{\top}]$ 是共享该 KV head 的 $G$ 个 query head 的二阶矩；value 误差 $\delta v$ 扰动层输出 $\delta v^{\top}A_{V,\ell,h}\delta v$，$A_{V,\ell,h}=\sum_g W_{O,\ell,h,g}^{\top}W_{O,\ell,h,g}$。左乘对称平方根 $L_{K}=A_K^{1/2}$、$L_V=A_V^{1/2}$（特征值下限 $10^{-4}\bar\lambda$ 保可逆）后，**注意力加权误差就变成普通欧氏距离**——这是"按重要性分配比特"的数学依据。
+**为什么"冻结"优于"训练"**：Table 1 显示，冻结拷贝的 reader（4.51–4.81）优于训练 Q/K/V 的拷贝（4.19–4.44）；用 5 个不同组反而不如 5 层共用同一组（4.22–4.42 vs 4.54–4.83），因为 reader 若落在 layer 1 就失效；用两个最好的组仅提升 <1%（4.57–4.85）。**一个 reader 足够**。
 
-3. **层能量均衡**。每个 $(\ell,K)$、$(\ell,V)$ 块乘标量 $w_{K,\ell},w_{V,\ell}$ 到单位方差，形成归一化目标
-$$y_{t,\ell}=\big[\,w_{K,\ell}\,\mathrm{vec}((k_{t,\ell}-R_{p_t}\mu_\ell)L_{K,\ell}),\; w_{V,\ell}\,\mathrm{vec}(v_{t,\ell}L_{V,\ell})\,\big]\in\mathbb{R}^{2H_{kv}d}$$
-并减去校准均值 $c_\ell$（解码时加回）。整套框架 $(\mu,L,L^{-1},w,c)$ 在 4 个 4k 校准块上约 **11 秒**算完。
+### 3.2 LEND 的 Near Read（可学习）
 
-### 3.2 每层读得更少：全局 + 环形扇区分片（Section 2.2）
+沿用 DFlash/DSpark 的并行块提议：输入块 $\mathbf{Z}_\ell \in \mathbb{R}^{B\times d}$ 为最后接受的 token + $B-1$ 个 mask token。上下文特征 $\mathbf{C} \in \mathbb{R}^{t\times d}$ 由目标模型 $r$ 层的 hidden state 经带 RMSNorm 的投影 $W_c$ 融合而成。
 
-这是**速度能反超 bf16 的关键**。每个 token 仍占 2KB（$r=4096$），但每层 $\ell$ 只读写 $r_{\text{layer}}=g+b<r$ 个坐标：前 $g$ 个是**全局共享坐标**（承载 token 身份等全网通用特征），后 $b$ 个是**环形局部扇区**，在剩余 $r-g$ 个坐标上像 ring buffer 一样回绕：
+与 DFlash 不同，LEND 只取 $\mathbf{C}$ 的最后 $W$ 行（near window，$W=128$）：
 
-$$I_\ell=\{0,\dots,g{-}1\}\cup\Big\{g+\big((s_\ell{-}g{+}j)\bmod(r{-}g)\big)\Big\}_{j=0}^{b-1},\quad s_\ell=g+\Big(64\cdot\mathrm{round}\big(\tfrac{\ell(r-g)}{64L}\big)\bmod(r-g)\Big)$$
+$$\mathbf{X}_\ell = [\mathbf{C}_{t-W+1:t};\, \mathbf{Z}_\ell], \quad \mathbf{Q}_\ell = \mathbf{Z}_\ell W^Q_\ell,\ \mathbf{K}_\ell = \mathbf{X}_\ell W^K_\ell,\ \mathbf{V}_\ell = \mathbf{X}_\ell W^V_\ell$$
 
-$g,b$ 都是 64 的倍数（32 字节）以保证 GPU 访存合并。取 $r=4096$、$r_{\text{layer}}=1536$（$g=256,b=1280$）时，每层 HBM 读降到 **1536 B/token/layer（比 bf16 低 2.67×）**，codec 也缩小 2.67×（Qwen3-4B 上 453.8 MB，占权重 5.6%，约 3100 token 回本）。
+$$\mathbf{h}^{\mathrm{near}}_\ell = \operatorname{softmax}\!\left(\frac{\mathbf{Q}_\ell \mathbf{K}_\ell^\top}{\sqrt{d_h}}\right)\mathbf{V}_\ell$$
 
-**为什么用环形回绕而不是从 $g$ 滑到 $r-b$ 的开区间带？** 开区间带会让边界层（$\ell\approx 0$ 和 $\ell\approx L-1$）的私有坐标度数很低，而中间检索层被挤爆（28 层模型上 $b=1280$ 时中间层度数 13–14 vs 边界 1–3）。模 $r-g$ 回绕后每个局部坐标度数均匀为 $Lb/(r-g)$（28 层上 9.3），缓解中间层拥塞。早层（词法）和晚层（语义）子空间近乎正交，共享坐标几乎无干扰。实测**环形扇区把 32k 复制错误降低 30–34%**，且 GPU 回绕开销 **0.00 ms**。
+**直觉**：从最近 128 个 token 续写，在任何输入长度下都是**同一个任务**——所以 4K 训练即可泛化。窗口固定 ⇒ near read 成本恒定，drafter 自身 KV Cache 只存窗口大小。
 
-编码是**逐层流式**的，从不构造全深度 token 向量：
-$$h_t=\sum_{\ell=0}^{L-1}\mathrm{scatter}_{I_\ell}\big((y_{t,\ell}-c_\ell)E_\ell\big),\quad z_t=\mathrm{quant}_{\mathcal{Q}_M}(h_t),\quad \hat y_{t,\ell}=z_{t,I_\ell}D_\ell+c_\ell$$
-其中 $\mathrm{quant}_{\mathcal{Q}_M}$ 把每个坐标舍入到 $\mathcal{Q}_M=\{-(M-1),\dots,M-1\}$ 中最近的奇整数（$M=2$ 时取符号）。**快速初始化**约 14 秒：对全局切片和每个 128 变量局部桶做随机 PCA，用单位正态最优均匀步长量化到 $\mathcal{Q}_M$，再解 ridge 回归得 $D_\ell$、伪逆得 $E_\ell$，重标定 $E_\ell$ 列使 $h_t$ 匹配量化展宽，最后在量化码上重拟合一次 $D_\ell$。
+### 3.3 LEND 的 Far Read（借用，零可训练参数）
 
-### 3.3 码空间直接注意力：折叠投影与融合内核（Section 2.3）
+$$\mathbf{h}^{\mathrm{far}}_\ell = \operatorname{softmax}\!\left(\frac{\mathbf{Z}_\ell W^Q_{s,g}\, \mathbf{K}^{(s,g)\top}_t}{\sqrt{d_h}}\right)\mathbf{V}^{(s,g)}_t$$
 
-核心恒等式极其朴素：若 $\hat k_t\approx z_t D_K$、$\hat v_t\approx z_t D_V$，则
-$$q^{\top}\hat k_t=(q^{\top}D_K^{\top})\,z_t^{\top},\qquad \sum_t p_t\hat v_t=\Big(\sum_t p_t z_t\Big)D_V$$
-即 **Pass 1** 把单个 query 投影进码空间再扫 $z_t$ 算 score，**Pass 2** 用 softmax 权重对码求平均，最后把**一个**平均码投影回 value 空间。白化逆 $L_\ell^{-1}$ 和尺度 $w_\ell$ 离线折进每 KV head 的解码矩阵：
-$$W_{K,\ell,h}=\frac{\log_2 e}{\sqrt d\,w_{K,\ell}}L_{K,\ell,h}^{-1}D_{K,\ell,h}^{\top}\in\mathbb{R}^{d\times r_{\text{layer}}},\quad W_{V,\ell,h}=\frac{1}{w_{V,\ell}}D_{V,\ell,h}L_{V,\ell,h}^{-1}\in\mathbb{R}^{r_{\text{layer}}\times d}$$
-均值折进偏置 $c^f$，编码器偏置折进单个 $e_{\text{bias}}\in\mathbb{R}^r$。矩阵 fp16 存 + 每 head fp32 峰值 scale，折叠编码器相对误差仅 $2.08\times10^{-4}$。最终 base-2 注意力分数：
-$$s_t=\underbrace{(q^{\top}W_{K,\ell,h})}_{\tilde q\in\mathbb{R}^{r_{\text{layer}}}}z_{t,I_\ell}^{\top}+q^{\top}c_{K,\ell,h}^{f}+\sum_{j=0}^{d/2-1}\big(A_j\cos(p_t\omega_j)+B_j\sin(p_t\omega_j)\big)$$
-value 输出 $o_{\text{code}}=(\sum_t p_t z_{t,I_\ell})W_{V,\ell,h}+(\sum_t p_t)c_{V,\ell,h}^f$。注意 RoPE 均值项被解析补回，**不占码空间**。
+其中 $W^Q_{s,g}$ 是 reader 的**冻结** query 投影，$\mathbf{K}^{(s,g)}_t, \mathbf{V}^{(s,g)}_t$ 直接取自目标 KV Cache。所有 draft 层共用同一个 $W^Q_{s,g}$，far read 无任何可训练权重。
 
-**内核工程细节**：
-- **无分支 nibble 解包**：每个 4-bit nibble $v$ 通过一次按位 OR 进 IEEE-754 的 $2^{10}$ 指数位（`0x6400`）、bitcast 成 fp16、减 1032.0 得到 $v-8$；奇网格映射 $2v-15=2(v-8)+1$ 把 $2\times$ 折进 $\tilde q$、$+1$ 折进标量偏移。
-- **合并扇区加载**：Pass 1 用 $(B_T=64,B_K=128/256)$ 字节 tile，L4 上达 **219 GB/s**（HBM 300 GB/s）。列索引先算 $\mathrm{col}_{\text{raw}}$，再用一次无分支回绕 $\mathrm{col}=\mathrm{col}_{\text{raw}}-\mathbf{1}[\mathrm{col}_{\text{raw}}\ge r/2](r/2-g/2)$，36 层 32k 微基准 **12.14 vs 12.16 ms**，回绕零开销。
-- **批摊销投影**：$B>1$ 时用一次 grouped bmm $[H_{kv},BG,d]\times[H_{kv},d,r_{\text{layer}}]$，$W_K,W_V$ 对全部 $B$ 条序列只读一次；编码器按 16 个 token 一批。
-- **融合在线 softmax**：稠密解码用运行时编译的协作 CUDA 内核（L4 sm_89：159 寄存器/线程零溢出；Blackwell sm_120：157 寄存器零溢出）。每 384 线程块处理 16 个 query head、32-token tile，把 768 字节扇区暂存 shared memory，边算 score 边累 value，用 $2^{m-m'}$ 重标定分母与和，**消除 $B\times H_q\times S$ 分数矩阵**。按 SM 数（L4 58、Blackwell 188）选 token split 最小化波量化扫描+归约成本，并限制部分和 $B\cdot\text{splits}\le308$（≤59.8 MB，对比两遍法 B=160 时 729.97 MB）。单元测试到 $S=40000$（含曾溢出 fp16 的 flat-softmax 最坏情形）与 $B=4$，相对 fp32 解码注意力误差 $\le1.53\times10^{-3}$。
+### 3.4 门控融合：Near 决定 Far 的注入量
 
-### 3.4 为自由生成而训练：KL Healing（Section 2.4）
+far read 只有 $G=4$ 个头，先 repeat $H/G$ 次对齐到层的 $H$ 个头，再由 near read 计算门控：
 
-纯 MSE 重建在困惑度和 teacher-forced 检索上很好，但**自由生成会崩**：Qwen3-0.6B 32k 上，冻结 MSE 解码器只能干净复制 **18%** 的植入 48-token 片段（中位 14 token 就首次出错）——一旦生成错一个 token，后续复制全盘皆输。于是**冻结全部 LLM 权重**，只训 $(E,D)$ 让读码模型的 next-token 分布匹配精确 cache：
-$$\mathcal{L}(E,D)=\frac{1}{T-W}\sum_{t=W}^{T-1}D_{\mathrm{KL}}\big(p_{\text{full}}(\cdot\mid x_{\le t})\,\|\,p_{\text{code}}(\cdot\mid x_{\le t};E,D)\big)$$
-梯度经舍入用直通估计（反向 $\partial\tilde z/\partial h=1$，$M\le4$ 时 clamp 到 $[-M+1,M-1]$）。用 block-sparse FlexAttention 处理精确滑窗、跨层激活检查点、坐标归一化 Adam（坐标尺度跨 100×）。**三个关键训练细节**：
-1. **重复复制段落**：每条训练序列最后 1/4（$n_{\text{rep}}=T/4$）重复前面随机 32–256 token 片段，目标仍是纯自蒸馏 KL（无任务标签），逼 $(E,D)$ 保留逐字召回所需的尖锐 key。
-2. **位置跳变**：给连续序列加随机偏移 $o\in[0,S_{\text{pos}}-T]$ 会欠采样接近 $S_{\text{pos}}$ 的位置、且从不训练 $>T$ 的距离；改为均匀采样尾部偏移并在重复段前插入随机位置间隙，覆盖到 32k 相对距离。
-3. **超出目标视界的位置余量**：重复源取自 $[0,T-n_{\text{rep}})$，若 $S_{\text{pos}}=32768$ 则 $>30720$ 的位置没被当复制源训练，生成超过 32k 时召回骤降；设 $S_{\text{pos}}=36864$（+4k 余量）消除边界悬崖。
+$$\mathbf{o}_\ell = \operatorname{rep}\!\left(\mathbf{h}^{\mathrm{far}}_\ell\right) \odot \sigma\!\left(\mathbf{h}^{\mathrm{near}}_\ell W^G_\ell\right) + \mathbf{h}^{\mathrm{near}}_\ell$$
 
-整个离线训练在单张 L4 上 **2.3–6.4 小时**完成，推理时**零写时搜索**。
+$W^G_\ell \in \mathbb{R}^{Hd_h \times Hd_h}$ 是 LEND 给 draft 层增加的**唯一可训练矩阵**。直觉：near read 编码了"当前最近上下文在说什么"，它决定此刻是否需要远端信息（例如正在写答案句时 gate 打开，写无关内容时关闭）。之后接标准 $W^O_\ell$、残差与 FFN。
+
+### 3.5 Dense 训练、Sparse 推理
+
+- **训练**：目标模型对每条训练序列跑一次，产出 $\mathbf{C}$ 与 reader 的 K/V；far read 读取**全部位置**（direct），无需稀疏目标模型，全注意力与混合目标通吃。drafter 保留自己的 loss、数据与优化器——**DFlash/DSpark/DFly2 的训练流程完全不变**。
+- **推理**：长输入时 far read 可只读 reader 头每轮为所有 draft 层选出的 **64-token block**（selection），共 1,024 个位置。选择分数在目标模型验证 pass 中计算，并**融合进 FlashAttention-3 kernel**，额外开销约 **1%**。选择无需训练。
 
 ---
 
 ## 4. 实验评估与 Benchmark 关键发现 (Numbers & Ablations)
 
-**平台**：24GB L4（300 GB/s，58 SM）、96GiB RTX PRO 6000 Blackwell（1.8 TB/s，188 SM）；H100/B200（3.35 TB/s）吞吐未测。
-**模型**：Qwen3-0.6B/4B（36 层）、Llama-3.1-8B-Instruct、Qwen3-32B（64 层）。
-**基线**：FlashDecoding bf16、逐层重建 K/V（同 2KB 足迹）、LongBench 8 任务、32k RULER（含 Qwen3-32B 的 5-hop 变量追踪）。
+**平台**：NVIDIA H100；目标模型 Qwen3.5-4B / 9B（混合注意力）、MiniCPM5-15B-A2.5B（全注意力）；drafter 统一 5 层、每步提议 7 token、融合目标 5 层 hidden state、复用 embedding 与 LM head；全部 drafter（含基线）用同一配方在 **≤4K 序列**上训练。
 
-**精度（近乎无损）**：
-- Qwen3-4B：LongBench **99.30%**、32k RULER **97.1%**；+50% SnapKV → 1KB/token（144×）仍 **99.37%**。
-- Llama-3.1-8B：LongBench **98.83%**、32k RULER 全 needle **100%**（codec 开销 2.5%）。
-- Qwen3-32B（64 层，同 2KB 预算，128× 原始、1.23% 开销）：LongBench **100.59%**（49.62 vs 49.33）、32k RULER 四任务全 **100.0%**，端到端 **1.86×** 更快。
+### 4.1 短输入（9 个通用集，Table 2）
 
-**速度**：L4 32k 端到端比 FlashDecoding bf16 快 **1.06–1.32×**（0.6B 达 1.44×），注意力内核比逐层重建快 **7.9–9.0×**；Blackwell 上 B=4 反超 bf16（在 bf16 的 B=19 极限处快 1.44×，显存少 9.5×），峰值吞吐 **2.10–2.87×**。
+即使短输入上，借用 reader 也优于自建注意力：LendSpark 平均 **4.72**（4B）/ **4.81**（9B），DSpark 为 4.52 / 4.71；LendFlash 全面超过 DFlash。提升 0.10–0.20 tokens/step。
 
-**容量**：L4 上 Qwen3-4B **169 条** 32k（5.41M tokens，峰值吞吐 2.96×）、Llama-3.1-8B **79 条**（7.84×），对比 bf16 极限 3 和 1；Blackwell 上 Qwen3-4B **1064 条**（34.05M tokens，583.0 tok/s，56× batch）、Qwen3-32B **336 条**（10.75M tokens，160.3 tok/s，84× batch，2.87× 峰值吞吐），对比 bf16 极限 19 和 4。
+### 4.2 长输入（20 个集，32K–1M，Table 3）
 
-**消融关键发现**：
-- **int4 被两侧夹逼**：$\texttt{int1}<\texttt{int2}\ll\texttt{int4}>\texttt{int8}$——int4 是甜点，int8 收益递减。
-- **环形扇区 > 开区间带 > 稠密码**：在相同内存下环形把 32k 复制错误降 30–34%，且内核零额外开销。
-- **训练越过目标位置视界**消除晚上下文召回悬崖（对应 3.4 第 3 点）。
-- **KL healing vs 纯 MSE**：MSE 在自由生成复制上仅 18% 干净率，KL 自蒸馏是精度保持的决定性贡献。
+- 平均：LendSpark **4.91**（4B）/ **4.90**（9B），LendFlash 4.53 / 4.58，LongSpark 3.36 / 3.44，DSpark 1.87 / 1.89，DFlash 1.53 / 1.73。相对 DSpark/DFlash 提升 **2.6–3.0×**。
+- 增益随长度放大：32K 时 1.5–2.7×，128K 时 2.9–5.0×（因基线从 2.03–3.09 崩到 1.05–1.54）。
+- 128K 时 LendSpark 首 token 接受率 **90%**、7 个全接受 **40%**（DSpark 21% / 0%）。
+- 1M 时 LSWE/RULER/MemAgent 保持 **3.57–4.69**；RULER 上目标答对的题 LendSpark 达 5.02（4B）/ 5.06（9B）。
+- **非复制任务也有效**：不重复输入的轮次 LendSpark 3.96 vs LongSpark 3.21 vs DSpark 1.80；RULER 变量追踪/聚合任务 1M 时 3.20–4.62（DSpark 1.00–1.17）。
+- 全注意力目标 MiniCPM5-15B-A2.5B：长输入平均 **3.94 vs 1.34**（2.9×），短输入与 DSpark 持平（差 ≤0.04）。
 
----
+### 4.3 消融：窗口 vs 长训练（Table 5）
 
-## 5. 工程落地启发与局限性审视 (Takeaways & Trade-offs)
-
-**适用场景**：长上下文（≥8k–32k）**高并发 decode 服务**、显存受限的单卡/边缘部署（24GB L4 上把 32k 并发从 3 提到 169）、以及需要与驱逐策略（SnapKV 等）叠加到 1KB/token 的极致压缩场景。对短 prompt（<3k）单请求不划算。
-
-**潜在代价与局限**：
-1. **Prefill 无加速**：编码时仍算精确 prefill 注意力，prefill 延迟与 bf16 持平（但 Qwen3-4B 峰值 prefill 显存降 3.6 GB）。
-2. **固定 codec 参数开销**：Qwen3-4B 453.8 MB（5.6%）、Llama-3.1-8B 403.4 MB（2.5%）、Qwen3-32B 806.8 MB（1.2%）；B=1 时约 **3100–3300 token 回本**，对 <3k 单 prompt 不划算。每步读 $(W_K,W_V)$ 花 227–403 MB（L4 <0.8 ms，Blackwell <0.25 ms），靠 batch 摊销。
-3. **精度受限于 healed 视界 $S_{\text{pos}}$**：post-RoPE 编码把精度绑定在训练视界内，扩到 128k 需离线重设 $S_{\text{pos}}>128\text{k}$。
-4. **未验证**：70B+/MoE、长链式思维推理轨迹、H100/B200 吞吐；eager `model.generate()` 仍有 Python 调度开销（需 CUDA graph 包装）。
-
-**给推理 Infra 工程师的启发**：
-- **"压缩必须同时省带宽"是第一性原理**：只省容量不省读量的压缩（KVTC 存储型、PiedPiperKV 重建型）在 decode 上必输；本文用**每层只读子集**把逻辑读量压到 bf16 的 1/2.67，才换来反超。
-- **线性解码器 = 可折叠 = 零物化**：把解码矩阵折进 query/output 是 MLA 思想的通用化，任何"线性低秩 KV 表示"都能这么干，避免中间 bf16 物化。
-- **训练目标要匹配部署模式**：MSE 重建 ≠ 自由生成；用**自蒸馏 KL + 重复复制 + 位置跳变 + 视界余量**这套配方，是长上下文压缩精度保持的通用范式。
-- **环形分片是负载均衡的优雅解**：用模运算把共享坐标度数均匀化，零内核开销解决"中间层拥塞"，这个技巧可迁移到任何跨层共享结构。
-- **正交叠加**：压缩保留 token + 驱逐丢 token 可叠加（2KB→1KB），设计时应预留组合接口。
-
-**一句话总结**：这篇工作把"跨层共享 + 码空间注意力 + 环形分片 + KL healing"四件事拧成一股绳，证明了**压缩率、精度、速度三者可以同时赢**——前提是压缩方案从设计之初就把 HBM 读带宽而非仅容量当作第一约束。
-
----
-
-### 精读 4：比特便宜，维度不便宜：压缩通过抹除模型自身信号损害语言模型
-- **英文原标题**: Bits Are Cheap, Dimensions Are Not: Compression Hurts Language Models by Erasing Their Own Signal
-- **来源 / 类型**: arXiv (paper) | **细分方向**: 低比特量化与精度优化
-- **综合评分**: 7.57 (AI 价值分: 9.0 / 热度分: 3.5)
-- **原文链接**: https://arxiv.org/abs/2612.43177
-
-# 深度阅读报告：Bits Are Cheap, Dimensions Are Not
-
-> **论文**：*Bits Are Cheap, Dimensions Are Not: Compression Hurts Language Models by Erasing Their Own Signal*
-> **作者**：Yingwei Song, Kelly Peng, Huanrui Yang（arXiv 2612.43177）
-
----
-
-## 1. 核心导读与一句话洞察 (TL;DR)
-
-**一句话洞察**：压缩误差并非均质的"噪声"，而是正交分解为**信号抹除（signal erasure）**与**无关噪声（uncorrelated noise）**两部分；语言模型对前者的惩罚远重于后者——因此"少存几个比特"远比"少留几个维度"便宜，而 MSE 作为压缩代理指标在原理上就是错的。
-
-**核心问题**：量化（quantization）与降维（low-rank projection / sparsification）两条压缩路线长期共用 MSE 作为校准与比较准则，隐含假设"等 MSE ⇒ 等损伤"。论文用两个受控实验直接证伪该假设：
-
-- **异常一（MSE 上升但模型变好）**：对中间层 RMS 归一化隐状态施加 MSE 最优的 1-bit Lloyd–Max 量化后，将重建残差乘以 $1.3$。由于质心量化器已最小化 MSE，缩放使平方误差**严格增加 16%**，但在 5 个 LLM 中的 4 个上，输出分布反而更接近未压缩模型，**KL 散度最多下降 48%**。
-- **异常二（等 MSE 不等损伤）**：将同一层投影到解释 60% 方差的主成分上，与"在每个 token、每个子空间上能量匹配的随机噪声"对比。两者逐 token、逐子空间的 MSE 完全相同，但**丢弃维度造成的输出 KL 高出 5.5–11.7 倍**。
-
-**核心创新手段**：在主子空间分块 $k$ 内将重建写成
-
-$$\hat{x}_k = (1-a_k)\,x_k + n_k,\qquad 1-a_k=\frac{\mathbb{E}\langle \hat{x}_k, x_k\rangle}{\mathbb{E}\|x_k\|^2}$$
-
-其中 $a_k$ 为**抹除率**（token 自身信号被移除的份额），$n_k$ 为与信号不相关的**噪声**。平方误差只看到二者之和：
-
-$$\mathbb{E}\|\hat{x}_k-x_k\|^2 = a_k^2\,\mathbb{E}\|x_k\|^2 + \mathbb{E}\|n_k\|^2$$
-
-由此把量化与降维统一到**一条"抹除份额"轴**上：3-bit 量化抹除 3%，1-bit 抹除 36%，丢一个维度是 100%。
-
-**硬核收益**：
-- 用仅匹配"抹除 + 噪声能量"的合成扰动替换 23 种真实压缩器，在 5 个 LLM × 3 个深度 × 2 个领域共 **460 个设置**中，**96%** 的设置将输出 KL 复现到 $1.5\times$ 以内（仅匹配误差幅值只有 **36%**）；在 **15/15** 组缩放对比中正确预测 KL 变化方向（含浅层 Mistral-7B 的 **+48% 反转**）。
-- 机制归因：恢复每个 token 约 **20%** 的"开启"门控 MLP 神经元，可消除 **76–91%** 的超额抹除损伤；抹除惩罚在 **19 个稠密 LLM（0.4B–15B）** 上普遍成立（2.2–7.7×）。
-- 工程落地：两条零额外内存规则将 sub-2-bit KV Cache 在 GSM8K + HumanEval（3 模型、1,260 题）上的汇总准确率从 **28.3% → 48.4%（1 bit）**、**52.9% → 63.0%（1.5 bit）**（未压缩 67.5%）。
-
----
-
-## 2. 背景痛点与系统瓶颈剖析 (Why It Matters)
-
-### 2.1 推理 Infra 的真实物理瓶颈
-
-在长上下文与高并发推理中，KV Cache 的显存占用与 HBM 带宽是首要瓶颈：每 token 每层需存 $2 \times H \times d_{\text{head}}$ 个元素，序列长度线性增长。业界两条主流压缩杠杆——**降低每坐标比特数**（KIVI、QuaRot、SpinQuant 等）与**减少保留维度**（SliceGPT、Palu、SVD-LLM 等）——在系统层面被当作可互换的"比特预算"来分配（如 GEAR、KV-COBRA 联合选择 bit 与 rank）。
-
-### 2.2 现有方法为何不够好
-
-1. **代理指标错位**：所有方法都以 MSE / 相对重建误差 $D_b$ 作为块级代价函数做 bit allocation（water-filling、动态规划）。但论文证明 MSE 对功能损伤的预测能力极差：仅复制误差幅值时，对真实损伤的低估可达 **85×**，命中率仅 36%；对 PCA（$R^2=0.6$）甚至只预测到真实损伤的 **1/7（ratio 0.14）**。
-2. **比特与维度被错误地等价交易**：在等比特预算下，water-filling 在 1–2 bit 会丢弃 46–48% 的维度（Table 13），而这些被丢弃的块是**纯抹除**（$a=1$），代价被严重低估。论文 Table 13 显示：1 bit 时 KLT-WF0 的 KL 为 0.1671，而"等比特 PCA + 最近邻"高达 1.1842（Qwen3-4B），差 7 倍。
-3. **多步生成的误差累积被忽视**：Table 14 显示，在 60% 解释方差目标下，PCA 在单 token 决策的 ARC-C 上还能保持 76.7%，但在需要数百 token 累积的 GSM8K / HumanEval 上**崩塌到 2–7%**（Qwen3-4B：GSM8K 6.7%、HumanEval 6.0%），而量化与随机投影仍保持 60–76%。即使把 PCA 的 rank 提到与量化器在干净序列上匹配，平均也只解出 5% GSM8K / 14% HumanEval（对比 70% / 67%）。
-4. **sub-2-bit 区间的"双重抹除"无人处理**：低于 2 bit 时，bit allocator 开始给某些块分配 **0 bit**（纯抹除），而保留 1–2 bit 的块解码后**幅值收缩**（centroid 量化器的固有抹除）。标准流程对两者都无补偿。
-
-### 2.3 理论缺口
-
-论文指出，方差/能量并非重要性的良好代理（与 Salfati 2026、Shihab et al. 2026 呼应）；向量检索领域已知"沿向量方向的误差比横向误差更贵"（Guo et al. 2020 的 anisotropic quantization），但从未被系统性地迁移到 LLM 隐状态压缩，也从未被用来解释"为何 MSE 上升反而模型变好"。
-
----
-
-## 3. 核心架构与关键技术深潜 (How It Works — 重点详讲)
-
-### 3.1 正交分解：抹除 vs 噪声
-
-设 $x$ 为某 token 的隐状态（RMS 归一化、中心化），$\hat{x}$ 为压缩后状态。将空间切成 10 个主成分块 $k$，定义
-
-$$1-a_k=\frac{\mathbb{E}\langle\hat{x}_k,x_k\rangle}{\mathbb{E}\|x_k\|^2},\qquad \hat{x}_k=(1-a_k)x_k+n_k$$
-
-$n_k$ 与 $x_k$ 不相关。关键恒等式（Eq. 2）表明 MSE 只看到 $a_k^2\mathbb{E}\|x_k\|^2+\mathbb{E}\|n_k\|^2$ 的和，**丢弃了二者的区分**。
-
-**为何压缩器必然抹除**：
-- **投影**是极端情形：被丢弃方向 $a=1$，无噪声。
-- **质心量化器**（Lloyd–Max）把值映射到 cell 均值，而均值携带的能量低于其所代表的值的能量。若量化器留下相对误差 $D$，则
-
-$$a = D,\qquad \mathbb{E}\|n\|^2 = D(1-D)\,\mathbb{E}\|x\|^2$$
-
-即**抹除份额恰等于相对误差 $D$**。对高斯数据：3 bit → 3%，2 bit → 12%，1 bit → 36%。"更少的比特不只是让误差更大，而是改变了误差的种类。"
-- **均匀网格量化器**（round-to-nearest-level 而非 round-to-mean）几乎不抹除，代价是同比特率下误差更大——这解释了为何旋转后均匀量化（RHT-Unif）在 3–4 bit 全面胜出（Table 13：Llama-3.1-8B 4 bit 时 RHT-Unif KL 0.0026 vs KLT-WF0 0.0238）。
-
-### 3.2 统一轴与缩放的最优解
-
-Figure 2 将 23 种压缩器按"抹除份额"排序：几乎不抹除的压缩器，其损伤与等能量纯噪声相当（中位比 **0.98**）；抹除份额 >80% 时，比值升至 **4.8**。在抹除份额约 1/2 处，乘积量化（product quantization）与保留 top-10% 坐标的代价相当——**这就是"比特便宜、维度不便宜"的定量含义**。
-
-**缩放如何交易误差**：将量化状态乘以 $g$，抹除变为 $1-g(1-D)$，噪声能量变为 $g^2D(1-D)$。1 bit、$g=1.3$ 时，抹除份额从 36% 降到 7%，总误差升 16%，但输出 KL 改善——因为用低成本噪声换掉了高成本抹除。
-
-若一单位抹除能量的代价是噪声的 $\kappa$ 倍，最优缩放为
-
-$$g^\star=\frac{\kappa}{\kappa(1-D)+D}$$
-
-$\kappa=1$ 时 $g^\star=1$（MSE 最优）；$\kappa\to\infty$ 时趋于无偏缩放 $1/(1-D)$。这直接给出 Rule 2 的解码公式。
-
-### 3.3 严格替换测试（Section 3）
-
-**方法**：对每个压缩器，仅从压缩状态读出每个子空间的 $a_k$ 与每个 token 的噪声能量 $\|n_k\|$（**不使用压缩器造成的损伤**），然后丢弃压缩器，构造合成扰动
-
-$$\tilde{x}_k=(1-a_k)x_k+\|n_k\|\,\xi_k,\qquad \xi_k\sim\mathcal{N}(0,I)$$
-
-对比 $\tilde{x}$ 与真实 $\hat{x}$ 的输出 KL。对照组只复制误差能量（全部当作噪声），且知道每个 token 每个子空间的误差大小——比任何 MSE 准则信息更多。
-
-**结果**（Table 1、Table 2）：
-- 仅复制误差幅值：低估达 85×，命中率 36%；PCA $R^2=0.6$ 时 ratio 仅 0.14。
-- 复制抹除 + 噪声：**96%** 命中（中位误差 1.04×），损伤跨度达 4 个数量级；跨模型/深度/文本泛化（Table 2：prose 浅/中/深 112/115、111/115、111/115；code 106/115）。
-- **缩放方向预测**：15/15 组全部预测正确符号；除浅层 Mistral-7B 外，百分比变化误差约 3 个百分点。浅层 Mistral-7B 的 +48% 反转被正确预测——符号由该层对抹除 vs 噪声的相对敏感度决定，合成扰动可直接评估。
-
-**两参数模型的边界**（重要，工程上必须知道）：
-1. **最近邻 token 替换**（nearest-token swap）：实际损伤大于预测（ratio 0.65），因为它注入了**另一个 token 的特征**，既非抹除也非随机噪声。
-2. **code 域上的粗粒度 top-$k$ / 乘积量化**：实际损伤小于预测。
-3. **稀疏自编码器（SAE）**：15 个 Gemma-2-9B 公开 SAE 中，34–60% 误差是抹除信号，但模型**高估**其损伤 1.3×（中位）至 2.3×（中层）——因为 SAE 选择性地省略低重要性特征，这是**特征级**区分，两个聚合量无法表达。
-
-### 3.4 机制归因：token 激活的 MLP 神经元（Section 4）
-
-**为何模型对抹除更敏感**：现代 MLP 是门控的，神经元输出 $\phi(g)\,v$，仅当 gate $g>0$ 时贡献。对任一 token，**仅约 1/5 的神经元开启**，且开启是因为该 token 携带的内容。抹除 token 自身信号恰好打击这些神经元，而随机噪声没有理由专门命中它们。
-
-**实验**：抹除中层低方差方向，与"范数和角度逐 token 匹配"的噪声对比——抹除损伤是噪声的 **4.0–6.0 倍**。随后在前向传播中把选定子集的下游神经元恢复为干净激活：
-- 恢复**开启神经元**：消除 **76–91%** 的超额损伤（比值降到 1.4–1.8×，残留 9–24%）。
-- 对照 1：恢复同样数量但"对另一个 token 开启"的神经元 → 只消除约一半。
-- 对照 2：恢复全部关闭神经元（集合大 4 倍）→ 残留更多。
-- 结论：驱动超额损伤的是 **token 特定的神经元激活**。
-
-**深度缩放**：抹除该方向 1/3 幅值 → 比等能量噪声贵 2.2–4.8×；完全抹除 → 贵 **6.6–14.8×**。这解释了为何丢维度远糟于粗量化。
-
-**二阶 Fisher 曲率分解**（Appendix，Table 12）：对隐状态小扰动 $\delta$，token $t$ 的 KL 二阶近似为
-
-$$Q_t(\delta)=\tfrac{1}{2}\delta^\top F_t\,\delta=\tfrac{1}{2}\operatorname{Var}_{v\sim p_t}(\dot{z}_v)$$
-
-其中 $F_t$ 是拉回到隐状态的 Fisher 矩阵，$\dot{z}$ 是 logits 沿 $\delta$ 的方向导数（二阶导数项因两项都是 $p_t$ 下的平均而抵消，故前向模式导数可精确给出 $Q_t$）。将抹除与匹配噪声的差异拆成三部分：随机化 token 位置符号（去跨 token 交互）、从另一随机位置抽取扰动（去局部曲率对齐）、只留二阶矩统计。结果：**统计量解释几乎为零**（+0.5% ~ +2.9%），**局部曲率对齐解释 40–97%**，**跨 token 交互解释 2–59%**。Mistral-7B 的原始平均被极少数大激活 token 主导（+267%），去掉 top 1% 输入范数后与其他模型一致。
-
-**普适性**：19 个稠密 LLM（0.4B–15B），抹除损伤是范数+角度匹配噪声的 **2.2–7.7×**（如 qwen25-1p5b 4.24×、smollm2-360m 2.84×）。
-
-### 3.5 两条 sub-2-bit KV Cache 规则（Section 5）
-
-**设置**：所有层的 key/value 按 128 个主成分分块，每块 0–4 bit，由精确动态规划选择。标准块代价为相对误差 $D_b$ 乘以层敏感度。
-
-**Rule 1 — 惩罚被丢弃的块**：丢弃块是纯抹除，将其代价乘以 $\kappa$（抹除能量相对 1-bit 量化器误差的价格），每层在 8 段文本上测一次并裁剪到 $[1.2,4]$。效果：1.5 bit 时丢弃块比例从约 1/3 降到 **16–27%**。
-
-**Rule 2 — 把值缩放回去**：以 $b$ bit 存储的值用 $1/(1-D_b)$ 解码，零额外内存（scale 只依赖 $b$）。**key 不缩放**——key 通过 attention softmax 起作用，缩放对部分模型有益、部分有害。
-
-**结果**（GSM8K + HumanEval，3 模型，1,260 题）：
-
-| 配置 | 无规则 | 仅 Rule 1 | 仅 Rule 2 | 两规则 | 未压缩 |
+| Drafter | 32K | 64K | 128K | 1M | Avg |
 |---|---|---|---|---|---|
-| 1.5 bit | 52.9% | 56.5% | 56.0% | **63.0%** | 67.5% |
-| 1 bit | 28.3% | 38.5% | 38.2% | **48.4%** | 67.5% |
+| DSpark | 2.71 | 1.75 | 1.31 | 1.38 | 1.87 |
+| DSpark + LongAlign(64K) | 4.35 | 4.12 | 3.09 | 2.79 | 3.73 |
+| DSpark 4K 窗口 | 2.94 | 2.92 | 2.65 | 2.69 | 2.83 |
+| **LendSpark (4K 训练)** | **4.88** | **5.18** | **5.10** | **4.13** | **4.91** |
 
-两规则单独都不够，合用比任一单独高 **6.5–10.2 个点**，四个配对 95% 区间均不含零——因为它们作用于不同块（被丢弃的 vs 被保留的），增益可加。1 bit 时 GSM8K +18 点、HumanEval +23 点；1.5 bit 时增益主要来自代码，尤其 Llama-3.1-8B 的 HumanEval 从 **4% → 51%**。
+长训练在超过训练长度后衰减到接近滑动窗口水平；LEND 用 4K 训练全面胜出。
 
-**多层可加性**：将单层抹除/噪声代价（8 段校准文本）跨所有块与层求和，与 81 个全层分配的实测 KL 对比：固定比特率下平均秩相关 **0.82**（误差幅值加权仅 **0.16**），71/81 落在 1.5× 内（对照 63/81）；主要失手在未缩放的 1 bit（复合误差达可加和的 2.9×）。用完整可加模型优化每块 bit 数与增益可再降 KL 6–16%，但**无进一步准确率提升**——证明两条简单规则已捕获实用增益。
+### 4.4 速度与成本（SGLang，单请求）
 
----
+- 32K–1M：LendSpark **3.1–3.4×**（4B）/ **3.3–3.6×**（9B）；DSpark 128K 时 **0.8–0.9×**；LongSpark 2.0–2.8×。
+- 单轮 drafter pass 耗时：DSpark 从 1.63 ms（4K）涨到 **8.66 ms（1M）**；LendSpark 恒为 **1.89–1.97 ms**（near 128 + far 1,024 选中位置）。
+- 1M 时每生成 token 耗时：LendSpark **4.56 ms** vs DSpark 21.37 ms vs 目标单独 15.80 ms vs LongSpark 6.85 ms。
+- 多请求（$c=16$）：通用集加速从 2.88× 降到 2.45×（round 需跑 8 token 的 target + drafter，请求增多对 round 惩罚更大）；64K 流从 3.73× **升到 4.25×**（目标每步要 attend 全部请求的 ~1M Cache，而 round 一次读 Cache 服务 8 个 token，成本被摊薄）。DSpark 的 Cache 还挤占目标 KV pool，16 请求时实际只能跑 14 个。
+- 吞吐（4,096 输出 token）：LendSpark 单请求 2.76–3.15×，16 请求 2.10–2.48×；输出越短 prefill 占比越高，256 token 时仅 1.24–1.59×。
 
-## 4. 实验评估与 Benchmark 关键发现 (Numbers & Ablations)
+### 4.5 组合性（Table 4）
 
-**硬件与规模**：论文为**模拟量化**（simulated quantization），未报告 wall-clock runtime；模型规模 0.4B–15B（主实验 5 个：Qwen3-4B/8B、Llama-3.1-8B、Mistral-7B、Gemma-2-9B；泛化实验 19 个稠密 LLM）。数据：WikiText（拟合）、held-out WikiText 与 HumanEval 代码（测试）；任务：GSM8K、HumanEval、ARC-C。
-
-**核心数字汇总**：
-- 1-bit Lloyd–Max + 1.3× 缩放：MSE **+16%**，KL **−48%**（5 模型中 4 个）。
-- 等 MSE 下 PCA vs 匹配噪声：KL 高 **5.5–11.7×**。
-- 23 压缩器 × 5 模型 × 3 深度 × 2 领域 = **460 设置**：抹除+噪声模型 96% 命中（1.5× 内），误差幅值 36%；中位误差 1.04×。
-- 缩放方向预测：**15/15** 正确。
-- 开启神经元恢复：消除 **76–91%** 超额损伤。
-- 19 模型抹除惩罚：**2.2–7.7×**。
-- sub-2-bit KV：1 bit **28.3% → 48.4%**；1.5 bit **52.9% → 63.0%**（未压缩 67.5%）。
-- 全层分配排序：秩相关 **0.82 vs 0.16**。
-
-**消融揭示的贡献排序**：
-1. **抹除 vs 噪声的区分**是最大贡献（36% → 96% 命中率），远超任何误差幅值信息。
-2. **Rule 1 与 Rule 2 互补且可加**（单独 38.5/38.2 vs 合用 48.4），说明"丢弃块"与"保留块收缩"是两个独立失效模式。
-3. **token 激活神经元**是超额损伤的主通路（76–91%），且对照实验排除了"任意等量神经元"的解释。
-4. **局部 Fisher 曲率对齐**是二阶解释的主项（40–97%），统计量几乎无贡献（<3%）。
-5. **完整可加模型优化**（降 KL 6–16%）对准确率无增益 → 简单规则已足够，工程上不必上复杂优化器。
-
-**边界失效**：最近邻 token 替换（ratio 0.65）、code 域粗粒度 top-$k$/PQ、SAE（高估 1.3–2.3×）。
+LendSpark > LendFlash（DSpark 的 sequential head 仍有益）；LendFly2 接受率最高（4.82/4.91 通用集，长输入 5.00/4.92），但因 Hidden Correction 每步算 7 次输出分布，解码仅 2.12×（LendSpark 2.88×）——**接受率与单轮成本需权衡**。
 
 ---
 
@@ -856,241 +716,559 @@ $$Q_t(\delta)=\tfrac{1}{2}\delta^\top F_t\,\delta=\tfrac{1}{2}\operatorname{Var}
 
 ### 5.1 适用场景
 
-- **sub-2-bit KV Cache 压缩**（最直接）：任何做 1–1.5 bit KV 量化的推理引擎（KIVI 类、混合精度 allocator、bit-rank 联合方案如 GEAR/KV-COBRA）都应把块代价从 $D_b$ 改为"抹除加权代价"，并在解码端加 $1/(1-D_b)$ 缩放。零额外内存、零额外算力（scale 只依赖 $b$，可预计算查表）。
-- **混合精度 bit allocation**：在 1–2 bit 区间，water-filling 会丢 46–48% 维度，必须对 0-bit 块施加 $\kappa\in[1.2,4]$ 的惩罚。
-- **长链多步生成任务**（数学、代码）：此处 PCA/低秩压缩的崩塌最严重（2–7%），而量化+缩放可保持 60–76%，选型时应优先"保维度、降比特"。
-- **压缩器选型与校准**：用"抹除份额"而非 MSE 作为校准目标；3–4 bit 以上用旋转+均匀量化（RHT-Unif 在 3–4 bit 全面胜出），1–2 bit 用带抹除惩罚的 KLT-WF0。
+- **Agent / 长代码库 / 多轮工具调用**等输入 32K–1M、输出较长的 decode 主导负载——这是 LEND 收益最大的区间（3×+ 加速）。
+- **混合注意力目标模型（Qwen3.5 类）**：LEND 避免 drafter 把被 linear attention 压缩的 KV 重新放大，显存收益尤其显著（2.5 MiB vs 20 GiB）。
+- **已有并行 drafter 训练管线**：LEND 只改"怎么读"，DFlash/DSpark/DFly2 的 loss 与训练配方零改动，迁移成本极低。
+- 全注意力目标（MiniCPM5）同样适用，无需稀疏注意力前提。
 
-### 5.2 潜在代价与局限性
+### 5.2 潜在代价与局限
 
-1. **单层刻画而非端到端预测**：替换测试从压缩状态读 $a_k$ 与噪声能量，是**单层损伤刻画**而非从干净状态预测；全 cache 的可加扩展在未缩放 1 bit 会低估总 KL 达 2.9×。
-2. **$\kappa$ 需逐层校准**：每层需 8 段文本测一次并裁剪到 $[1.2,4]$，引入少量离线校准成本与超参敏感性。
-3. **key 不缩放**：Rule 2 只对 value 生效，key 的抹除补偿留白（因 softmax 下缩放效果模型相关）。
-4. **模拟量化**：未报告真实 kernel 的 wall-clock、显存与带宽收益；实际部署需验证 dequant 开销与 scale 查表的访存模式。
-5. **模型规模上限 9B（主实验）**：MoE、超长上下文（>128K）、以及 70B+ 规模未验证；SAE 边界说明"特征级选择性省略"是两参数模型无法表达的现象。
-6. **理论开放问题**：为何预训练会诱导对"token 自身信号"如此选择性的敏感度，仍是未解之谜。
+1. **Reader 选择是离线一次性工作**：需在 128K needle 任务上对目标模型做头组打分，且对目标模型/层数敏感（选错组——如排名最后的组——接受率退化到 3.19–3.35，等同无 far read）。换目标模型需重选。
+2. **Far read 仍随输入增长**：direct 模式下 far read 读全部位置；依赖 selection（1,024 位置）才能恒定成本，而 selection 需要目标模型验证 pass 中的 indexer 打分与 FA3 kernel 融合（约 1% 开销），工程实现有一定门槛。
+3. **短输出场景收益有限**：RULER 类短答案任务几乎全是 prefill，任何 drafter 都难提升吞吐（256 token 输出时仅 1.24–1.59×）。
+4. **高并发短输入下加速衰减**：通用集 16 请求时从 2.88× 降到 2.45×，且 drafter 额外占用 KV pool 会限制并发数。
+5. **Layer 1 的 far read 无效**：mask token embedding 无信息，reader 必须从 layer 2 起生效——架构设计上需保证这一点。
+6. **LendFly2 类高接受率变体的单轮成本**：Hidden Correction 多次前向抵消了接受率优势，实际部署需按 TTFT/TPOT 目标选型。
 
 ### 5.3 给推理 Infra 工程师的启发
 
-1. **代理指标即架构决策**：MSE 是"能量视角"，而模型是"方向/曲率视角"。任何压缩/量化/剪枝的代价函数都应问一句：这个误差是**沿信号方向**还是**横向**？前者贵 $\kappa$ 倍。
-2. **比特与维度不可等价交易**：在 bit budget 分配器中，0-bit 块必须显式加价；"省比特"优先于"省维度"。这直接改写 mixed-precision allocator 的目标函数。
-3. **解码端 bias correction 是免费的午餐**：centroid 量化器的固有收缩可用 $1/(1-D_b)$ 精确补偿，零内存零算力——这是 sub-2-bit 部署的必做项。
-4. **误差的可加性可用于快速排序**：单层代价求和即可对 81 个全层分配排序（$\rho=0.82$），无需端到端跑完所有配置——这对大规模自动调优（auto-tuning）流水线是巨大加速。
-5. **关注"开启神经元"通路**：token 特定的稀疏激活是损伤放大器；未来可探索在压缩时对高激活 token 做自适应保真（per-token 精度），或对 gate 正区间做保护。
-6. **多步生成是压缩的放大器**：单 token 指标（如 ARC-C）会严重高估压缩方案的可用性；评估必须用 GSM8K/HumanEval 这类长链任务，并关注"分歧步数"（Table 14 中 PCA 的 divergence step 常为 3.0，量化可达 26–160）。
+- **"借用而非重建"的范式**：目标模型已经付出的计算（长上下文注意力、KV Cache）是免费资产。Drafter 不必复制能力，只需**复用目标模型的检索头 + Cache**，把"长上下文泛化"从训练问题转化为**架构路由问题**。
+- **训练-推理长度解耦**：让 drafter 自身注意力永远只见固定窗口（任务不变性），把长度泛化外包给目标模型已训练好的 reader——这是用 4K 训练撬动 1M 推理的通用思路，可推广到其他"短训练、长推理"的模块（如 reward model、reranker）。
+- **冻结优于微调**：reader 的 Q/K/V 冻结拷贝优于训练拷贝（4.51–4.81 vs 4.19–4.44），说明目标模型的检索头已是最优 query 生成器，drafter 的 hidden state 分布足够接近目标模型以复用其投影——**少训练参数 = 少过拟合 + 少工程复杂度**。
+- **门控是低成本适配器**：仅一个 $W^G_\ell$ 矩阵就让 near read 决定 far read 的注入，是"冻结主干 + 轻量门控"的典范，可借鉴到多模态/多源上下文融合。
+- **成本模型要按"轮"而非"步"算**：Eq. (6) $\frac{v}{v_{\text{target}}} = a \cdot \frac{t_{\text{step}}}{t_{\text{round}}}$ 清晰揭示了并发下加速比的分化——长输入时 round 摊薄 Cache 读取成本（加速上升），短输入时 round 的 8-token 验证成本占优（加速下降）。做容量规划时必须区分这两种 regime。
 
 ---
 
-**总结**：这篇论文的价值不在于提出新算子，而在于**重写了压缩误差的度量语言**——把"误差多大"换成"误差是抹除还是噪声"。对推理 Infra 而言，它给出了一个可直接嵌入现有 KV 量化流水线的、零开销的两条规则，以及一个能解释"为何 MSE 上升反而模型变好"的统一理论框架。
+### 精读 4：vLLM-Omni 首日支持开源最大 MoE 扩散模型 MAGI-2
+- **英文原标题**: MAGI-2 on vLLM-Omni: Day-0 Support for OpenSource Largest MoE Diffusion Model Dec 29, 2026 · 35 min read Serving MAGI-2 on vLLM-Omni. We measured how expert precision, sparse attention and weight prefetching affect memory use and generation time.
+- **来源 / 类型**: vLLM Official Blog (blog) | **细分方向**: MoE 与分布式并行通信
+- **综合评分**: 7.46 (AI 价值分: 7.8 / 热度分: 6.5)
+- **原文链接**: https://blog.vllm.ai/blog/2026-12-29-magi2-day0
+
+# 深度阅读报告：MAGI-2 on vLLM-Omni — 开源最大 MoE 扩散模型的 Day-0 推理工程解剖
 
 ---
 
-## 三、48 小时全量相关内容清单与简介 (52 篇)
+## 1. 核心导读与一句话洞察 (TL;DR)
 
-#### 1. [From Requests to Programs: Agent-Aware Scheduling in vLLM-Router Dec 28, 2026 · 33 min read How vLLM-Router optimizes throughput and latency for multi-turn agent inference by balancing cluster load and reusing cached work across turns. AgentX results on NVIDIA H20-3e and Ascend 9...](https://blog.vllm.ai/blog/2026-12-28-vllm-router-agent-aware-scheduling) （vLLM-Router 的 Agent 感知调度：从请求到程序）
+**核心问题**：MAGI-2 是 Sand.ai 发布的 482B 参数 MoE 扩散 Transformer（DiT），同时生成视频与立体声音频。其推理面临三重物理瓶颈叠加：**463.86B 路由专家权重**（BF16 下 864 GiB，8 卡每卡 108 GiB）造成的显存与 HBM 带宽压力、**226,800 视频 token 的稠密注意力**（每头 514 亿 token 对）造成的 $O(T^2)$ 算力爆炸，以及**多模态序列（视频+音频+文本+参考）** 带来的异构调度难题。
+
+**核心创新手段**：vLLM-Omni 在 Day-0 适配中系统性地组合了四类手段——(1) **按路由头切分专家**（8 路 Ulysses 下每 worker 独占 2 个路由头及其 512 个专家），把 MoE 的 all-to-all 载荷压到每 token 每方向仅 512 维向量；(2) **FlashInfer 路由专家量化**（BF16 → MXFP8 → NVFP4）；(3) **Sol-Attn 块稀疏注意力**（64-token 块级摘要 + 自适应阈值，音频/文本/参考块强制稠密）；(4) **分布式逐层卸载（DLO）+ 交错预取**，用 resident 层覆盖 streamed 层的权重拷贝延迟。
+
+**硬核收益**：
+- NVFP4 路由专家将峰值显存从 **173.42 GiB 降至 89.41 GiB（-48.4%）**，生成时间几乎不变（113.36 s → 111.58 s，作者明确声明 1.78 s 差异不可复现）。
+- Sol-Attn 在 8×RTX PRO 6000 上使纯文本请求从 **128.97 s → 79.32 s（1.63×）**，三类输入几何平均 **162.74 s → 106.47 s（1.53×，省 34.6%）**；单算子层面 93,795 token 达 **3.55×**。
+- 8×B300 优化构建将三类 10 秒请求中位数均值从 **131.12 s → 120.57 s（8.0%）**；4×B300 从 **306.87 s → 246.03 s（19.8%）**。
+- DLO 预取在 10 秒片段上 **99.06% 的拷贝时间与计算并行**，全部 92 次可匹配拷贝均在消费层启动前完成。
+
+---
+
+## 2. 背景痛点与系统瓶颈剖析 (Why It Matters)
+
+### 2.1 扩散 DiT 的推理负载特征与 LLM 的根本差异
+
+MAGI-2 的推理不是自回归 decode，而是 **16 步 Euler 去噪**，每步对完整序列做一次 40 层前向。这带来两个与 LLM serving 截然不同的特征：
+
+1. **序列长度极端且固定**：10 秒 720p@25fps = 250 帧 → latent 网格 63 个时间片 × 45×80 空间位置 = **226,800 视频 token**，加 431 音频 token。注意力复杂度 $\propto T^2$，稠密注意力每头需评估 $226800^2 \approx 5.14 \times 10^{10}$ 个 token 对。
+2. **权重反复全量读取**：16 步 × 40 层，每步都要读一遍被路由选中的专家权重。路由虽把每 token 计算限制在 4,096 专家中的 128 个，但**权重库本身不缩小**——36 层共 463.86B 路由参数必须常驻或流式可达。
+
+### 2.2 三重瓶颈的定量拆解
+
+**瓶颈一：显存容量（Memory Capacity）**
+每个专家有 3 个权重矩阵连接宽度 512 与 2,048，BF16 下 **6 MiB/专家**。36 个 MoE 层 × 4,096 专家 × 6 MiB = **864 GiB 路由权重**，8 卡均分即 **108 GiB/GPU**，仅专家就吃满 H100/H200 的 80GB HBM。这是必须量化或卸载的硬约束。
+
+**瓶颈二：HBM 带宽（Memory-bound 权重流）**
+即使量化到 NVFP4，每步仍需从 HBM 读取全部被选专家权重。4×B300 上全 40 层流式需每 GPU 每步拷贝 **71.61 GiB**；8×H100 上 32 层流式需 **70.79 GiB/步**。若拷贝不能与计算重叠，这部分直接变成墙钟时间。
+
+**瓶颈三：注意力算力（Compute-bound $O(T^2)$）**
+量化专家后注意力负载**完全不变**——这是原文的关键洞察："Quantizing the experts leaves the attention workload unchanged." 稠密注意力在长序列下成为新的主导项，尤其在 RTX 5090/PRO 6000 这类算力相对 HBM 带宽更充裕的消费/工作站级 GPU 上。
+
+### 2.3 之前方法为何不够好
+
+- **标准 vLLM/SGLang 的 PagedAttention + 连续批处理**面向自回归 decode 的 KV Cache 管理，对扩散模型的"全序列每步重算、无 KV 复用"范式无的放矢。
+- **常规张量并行切分专家**会导致 all-to-all 载荷随激活专家数（top-8 × 16 头 = 128）线性膨胀；MAGI-2 的 MHL MoE 结构（16 个独立路由头，各管 256 专家池）恰好允许**按头切分**，把通信压到最小。
+- **通用稀疏注意力（如纯块稀疏）**会破坏跨模态条件——音频必须能 attend 到视频运动（杯子落碟的声音要对齐画面），因此必须对含音频/文本/参考的块强制稠密，这是通用 kernel 不处理的语义约束。
+- **朴素 offload**（逐层同步拷贝）在注意力加速后反而暴露预取 stall：H100 上切到 Sol-Attn 后，4 秒片段有 **256/4096（6.25%）预取未及时完成**，累计等待 180 ms/GPU。
+
+---
+
+## 3. 核心架构与关键技术深潜 (How It Works)
+
+### 3.1 模型结构与联合去噪
+
+MAGI-2 为 40 层 DiT：**2 dense + 36 MoE + 2 dense**，隐藏宽度 6,144，含 4 条残差流由 **manifold-constrained hyper-connections (mHC)** 连接。GQA 为 64 query 头 / 8 KV 头 / 每头 128 维。条件输入来自 Qwen3.5-27B 文本特征、Wan2.2 视觉 latent、εar-VAE 音频 latent。
+
+关键设计：**视频与音频打包进同一序列**，16 步去噪中每步同时更新两流。二者噪声调度不同（video shift 7，audio shift 3），但**注意力跨模态共享**——这正是音频能条件化于视频运动的机制。首帧锁定（locked first frame）在采样全程固定。
+
+### 3.2 MHL MoE 与按路由头切分（核心通信优化）
+
+MAGI-2 的 MoE 是 **multi-head latent MoE**：16 个路由头，每头从自己的 256 专家池选 top-8，故每 token 激活 $16 \times 8 = 128$ 个专家（占该层 4,096 的 3.1%）。
+
+**切分策略**：8 路 Ulysses 下，每 worker 拥有 2 个路由头及其全部 512 个专家。这样专家选择与输出合并**完全本地化**，无需跨卡协调路由决策。
+
+**两阶段 all-to-all 流程**（序列长度 $T$ 可被 8 整除）：
+
+1. **投影 + 第一次 all-to-all**：每 worker 把自己持有的 $T/8$ 个 token 从 6,144 维投影为 16 个 512 维向量，张量形状 $[T/8, 16, 512]$。all-to-all 后每 worker 拿到**完整序列**上属于自己 2 个头的部分，形状 $[T, 2, 512]$。
+2. **本地专家计算**：对每 token 每头，对 256 专家打分，跑 top-8，加权求和。FlashInfer 按专家分组 token 行以复用权重，跨专家批处理矩阵乘；gate+up 合并投影后接 clamped SwiGLU，down 投影返回 512 维，**FP32 累加加权和**，输出 BF16 供第二次 all-to-all。
+3. **第二次 all-to-all + 还原**：结果回到原 token 切片所属 worker，拼接 16 个向量，投影回 6,144 维，加上共享专家与模态特定输出。
+
+**通信载荷的关键洞察**：激活在**专家选择之前**发送、在**归约之后**返回，因此每 token 每方向每头只传 **1 个 512 维向量**，即使每头激活 8 个专家也不膨胀。两种布局元素总数相同（$T/8 \times 16 \times 512 = T \times 2 \times 512$），是纯粹的**重排而非复制**。MoE 分支复用 Ulysses 进程组，但 16 个路由头与注意力的 64 个 query 头相互独立。
+
+### 3.3 专家量化：BF16 → MXFP8 → NVFP4
+
+量化仅作用于**路由专家**，注意力、共享专家及其他分支保持原精度。实测（8×B300，café 10 秒片段）：
+
+| 配置 | 时间 (s) | 峰值 (GiB) | RGB 误差 |
+|---|---|---|---|
+| Native BF16 | 116.05 | 166.98 | 参考 |
+| FlashInfer BF16 | 113.36 | 173.42 | 1.44 |
+| FlashInfer MXFP8 | 114.15 | 114.73 | 2.37 |
+| FlashInfer NVFP4 | 111.58 | 89.41 | 7.23 |
+
+**解读**：NVFP4 将峰值从 173.42 → 89.41 GiB（**-48.4%**），但 RGB 平均绝对误差（0–255 尺度）从 1.44 升到 7.23。注意**即使两个 BF16 实现也产生不同像素**（误差 1.44），说明 kernel 实现差异本身就有数值影响。作者诚实声明：三次 FlashInfer 运行时间差在 3 秒内，1.78 s 加速不可依赖；且**未评估音频质量与唇形同步**。这是重要的工程诚实——量化收益主要在显存，而非速度。
+
+### 3.4 Sol-Attn：块稀疏注意力的语义约束设计
+
+**机制**：序列按 64 token 分块。对每个 query 块、每个头，用**块均值 query 与块均值 key 的打分**估计哪些 key 块值得全 token 级注意力。阈值设为**估计均值加一个估计标准差**。
+
+- **全精度评估**：当前块、紧邻块、以及打分超阈值的块。
+- **近似评估**：其余块用 **key 均值 + value 之和**（按块长度加权）计算注意力贡献。
+
+**跨模态保护（关键）**：任何含音频、文本或参考 token 的块**双向强制稠密**，包括跨越视频/音频边界的块。原因：视频 token 的变化会影响后续去噪步的音轨，必须保持双向信息流。
+
+**算子级实测**（合成输入 93,795 token，89,887 标为视频，约 23/24 为视频）：
+
+| 有效 token | RTX PRO 6000 | RTX 5090 |
+|---|---|---|
+| 12,654 | 1.94× | 1.90× |
+| 46,963 | 3.30× | 3.15× |
+| 93,795 | 3.55× | 3.31× |
+
+加速比随序列长度增长。227,295 token 时相对 L2 差异为 0.762（PRO 6000）/ 0.730（5090）——这是**随机输入上的算子输出差异**，不代表真实提示词质量。
+
+**端到端视频生成**（8×RTX PRO 6000，NVFP4 专家）：
+
+| 输入 | 稠密 (s) | Sol-Attn (s) | 加速 | 帧 SSIM |
+|---|---|---|---|---|
+| 纯文本森林 | 128.97 | 79.32 | 1.63× | 0.677 |
+| 锁定首帧 | — | — | 1.73× | 0.799 |
+| 混合参考 | — | — | 1.27× | 0.899 |
+
+几何平均 **162.74 → 106.47 s（1.53×）**。注意 SSIM 0.677 说明纯文本场景视觉差异不小（树枝构图不同、Sol-Attn 版本更安静），SSIM 不捕捉音量或音画对齐。
+
+**硬件依赖性（重要发现）**：
+
+| 8 GPU | Text | First frame | Mixed |
+|---|---|---|---|
+| RTX PRO 6000 | 1.63× | 1.73× | 1.27× |
+| H100 | 1.21× | 1.07× | **0.91×** |
+| H200 | 1.23× | 1.08× | **0.93×** |
+| B200 | 1.26× | 1.05× | **0.68×** |
+
+混合参考（图+视频+独立音轨）使序列从 93,795 增至 123,145 token，**额外参考块保持稠密**，在 H100/H200/B200 上反而变慢（B200 上 54.48 → 79.76 s，多 25.28 s）。只有 RTX PRO 6000 三类输入全胜。作者建议：**H100/H200/B200 的混合参考场景保留稠密注意力**。
+
+### 3.5 DLO 与预取-计算重叠
+
+**交错驻留策略**：4×B300 上每 worker 拥有 4 个路由头/层，全 BF16 常驻需 216 GiB/GPU。trace 中保留 28/40 层驻留，12 层用 DLO 流式。每 GPU 每去噪步拷贝 **71.61 GiB**。
+
+**交错设计**：层 8 从 buffer A 读权重时，copy stream 填充 buffer B 供层 11 使用；层 9、10 驻留，提供**三层计算窗口**覆盖传输。
+
+**实测（4×B300）**：
+
+| 每 GPU | 10 s 片段 | 3 s 片段 |
+|---|---|---|
+| 两步 DiT | 30.393 s | 5.294 s |
+| 权重拷贝 | 3.100 s | 3.129 s |
+| 计算外拷贝时间 | 29.25 ms | 178.26 ms |
+| 与计算并行比例 | **99.06%** | 94.30% |
+| 最小提前量 | 330.49 ms | 15.60 ms |
+
+全部 92 次可匹配拷贝均在消费层启动前完成。但短片段仍有 178.26 ms 拷贝落在计算外——**拷贝可与 collective 重叠并满足 deadline，却不与 compute kernel 重叠**，这是微妙的调度细节。
+
+**H100 预取 stall 诊断**（8×H100，FP8 专家，8 层驻留，32 层流式 70.79 GiB/步，中位拷贝 ~44 ms）：
+
+| 最小余量 | 4 s 片段 | 10 s 片段 |
+|---|---|---|
+| Dense | 提前 24.25 ms | 提前 313.84 ms |
+| Sol-Attn | **晚 10.66 ms** | 提前 118.94 ms |
+
+16 步 × 8 GPU × 32 层 = 4,096 次预取。4 秒片段下 Sol-Attn 有 **256 次（6.25%）未及时完成**，累计等待 180 ms/GPU。但服务时间仍从 62.16 → 39.81 s（注意力加速收益大于 stall 代价）。10 秒片段全部按时，263.30 → 141.90 s。
+
+**层驻留权衡（8×B200，FP8 专家，4 秒请求）**：
+
+| 指标 | 8 驻留 | 22 驻留 |
+|---|---|---|
+| 初始拷贝/请求 | 348.0 ms | 956.7 ms |
+| 每步权重流量 | 70.52 GiB | 39.80 GiB |
+| 每步计算外拷贝 | 185.9 ms | 110.6 ms |
+| 40 层/步 | 1,814.7 ms | 1,797.8 ms |
+
+22 层驻留使每步流量降 **43.6%**，但 40 层 pass 仅省 16.9 ms（0.9%），初始拷贝多 608.7 ms/GPU。**结论：驻留层数增加对单步收益微弱，因为拷贝已被良好隐藏**；两种配置产出相同 MP4 hash。
+
+### 3.6 离线延迟优化（InferRSI）
+
+| 10 秒请求 | 8×B300 前→后 | 4×B300 前→后 |
+|---|---|---|
+| 纯文本 | 127.449 → 116.970 s | 301.345 → 241.086 s |
+| 图+视频+音轨 | 132.992 → 122.406 s | 305.442 → 248.565 s |
+| 首帧+混合参考 | 132.924 → 122.341 s | 313.807 → 248.436 s |
+| 三中位数均值 | 131.122 → 120.572 s (**8.0%**) | 306.865 → 246.029 s (**19.8%**) |
+
+8 卡优化覆盖专家 kernel、注意力调度、解码；4 卡额外引入自动 kernel/传输选择与 host 侧权重 staging。**数值一致性**：8 卡 45 对数组全部精确匹配，4 卡 72 对无字节变化（仅限稠密 BF16 对比）。
+
+### 3.7 华为 Ascend 950 的 MindIE-SD 路径
+
+**EagleQBSA 稀疏注意力**：RainFusion 后端对每 query 块、每头独立排序 key 块。前 2 步与后 2 步（共 4/16）用全块，其余 12 步稀疏但含文本/音频/首帧 latent 的块双向稠密。量化策略精细：Q/K 按块 INT8（块内聚类），V 按通道 FP8（值域更宽）。kernel 在 Cube→Vector 传输时**转置分数**，使 Vector 单元并行归约列对求行最大值与和。softmax 概率 FP16→FP8 转换用 `inner_precise=6`（两次 FP16 乘法）而非 mode 4 的位运算近似。
+
+**fused_mhmoe 四阶段**：投影+all-to-all → 本地打分 top-8 → 专家计算+加权合并（含共享与模态特定专家）→ 回传+投影回 6,144。两次交换可与投影重叠，Cube/Vector 流水化减少 HBM 往返。
+
+**混合精度专家**：路由专家 MXFP4（W4A4），共享/模态专家 MXFP8（W8A8），每 32 权重共享一个 scale，激活在消费时量化避免额外内存往返。
+
+---
+
+## 4. 实验评估与 Benchmark 关键发现 (Numbers & Ablations)
+
+**硬件平台**：8×B300（主实验）、8×RTX PRO 6000 Blackwell Server Edition、8×H100/H200/B200、4×B300、8×Ascend 950、8×Intel D-series、8×MTT S5000。
+
+**负载**：café 提示词 1280×720@25fps、16 步、seed 42；森林提示词 4 秒/10 秒；混合参考（图+视频+音轨）。输出 102 帧 + 44.1 kHz 立体声。
+
+**消融贡献排序**：
+1. **专家量化（显存）**：NVFP4 省 84.01 GiB（-48.4%），速度几乎不变 → 主要价值是**容量而非吞吐**。
+2. **Sol-Attn（算力）**：RTX PRO 6000 上端到端 1.53× 几何平均，单算子 3.55× → **最大吞吐贡献者**，但强硬件依赖（B200 混合参考 0.68× 倒退）。
+3. **DLO 预取重叠**：99.06% 并行率，但驻留层数从 8→22 仅省 0.9% 单步 → **预取已足够好，边际收益递减**。
+4. **InferRSI 构建优化**：8 卡 8.0%、4 卡 19.8% → 低卡数下 kernel/传输选择收益更大。
+
+**关键反直觉发现**：
+- 注意力加速会**暴露预取 stall**（H100 4 秒片段 6.25% 预取迟到），说明子系统优化需联合调优。
+- 稀疏注意力在**混合参考场景可能倒退**（B200 0.68×），因为参考块强制稠密使有效稀疏率下降。
+- 两个 BF16 实现产出不同像素（误差 1.44），**数值等价性不能假设**。
+
+---
+
+## 5. 工程落地启发与局限性审视 (Takeaways & Trade-offs)
+
+### 适用场景
+
+- **长序列多模态扩散生成**（视频+音频联合），尤其是序列长度 >50K token、视频 token 占比 >90% 的纯文本/首帧条件场景。
+- **显存受限部署**：NVFP4 路由专家使 482B 模型可在 8×80GB 级 GPU 上以 89 GiB 峰值运行，是容量敏感场景的首选。
+- **工作站/消费级 GPU 集群**（RTX PRO 6000/5090）：Sol-Attn 收益最大（1.53–1.73×），因这些卡算力/带宽比更适合稀疏化。
+- **低卡数离线批处理**：4×B300 上 InferRSI 带来 19.8% 提升。
+
+### 潜在代价与局限性
+
+1. **质量-显存权衡未闭环**：NVFP4 RGB 误差 7.23，且**音频质量与唇形同步完全未评估**——对音视频联合生成这是关键缺口。
+2. **稀疏注意力的硬件与输入敏感性**：H100/H200/B200 混合参考倒退（0.68–0.93×）；Sol-Attn 需 0.5.0 + CuTe DSL，且与 Ring/AllGather-KV/确定性模式/窗口注意力互斥。
+3. **单次测量**：多数端到端数字基于**每配置一次请求**（开发权重），作者明确声明 1.78 s 差异不可复现；B200 驻留实验仅 profile 3 步，无法确定完整请求谁更快。
+4. **数值非确定性**：Sol-Attn、FP8、MXFP8、NVFP4、Cache-DiT、窗口注意力**都会改变输出**；只有稠密 BF16 对比做了字节级一致性验证。
+5. **配置耦合复杂**：FlashInfer 要求 eager CUDA、Ulysses 8、DiT TP1、固定 BF16 源权重、禁用确定性/HSDP/LoRA/mmap cache，切换格式需重启服务。
+6. **跨平台验证不完整**：910B/950DT HTTP 配方、MUSA 无 pinned cache 运行均"待验证"。
+
+### 给推理 Infra 工程师的启发
+
+1. **按结构切分而非按张量切分**：MHL MoE 的 16 个独立路由头是天然的通信边界。识别模型结构中的"独立子空间"（路由头、注意力头）并据此切分，可把 all-to-all 载荷压到理论最小（每 token 每方向 1 个 512 维向量），这比通用张量并行优雅得多。
+2. **量化优先解决容量，再谈速度**：NVFP4 的 48.4% 显存收益远大于其速度收益。在扩散模型场景，**显存决定能否部署，速度决定部署多快**——先量化解锁容量，再用稀疏注意力提吞吐。
+3. **稀疏化必须尊重语义依赖**：跨模态（音视频）、条件（文本/参考）块强制稠密是正确性前提。通用稀疏 kernel 需要"语义保护块"接口。
+4. **子系统优化要联合调优**：注意力加速会暴露预取 stall（H100 6.25% 迟到）。任何单点加速都应重新审视流水线余量，必要时用 resident 层做"计算缓冲垫"。
+5. **预取重叠的度量要区分"与 collective 重叠"和"与 compute 重叠"**：短片段 178 ms 拷贝落在计算外却仍满足 deadline，说明**deadline 满足 ≠ 完全隐藏**，需用 CUDA event 精确测量 copy-completion 到 compute-wait 的间隔。
+6. **诚实报告单次测量与数值差异**：作者明确标注不可复现的 1.78 s、未评估音频、BF16 实现间 1.44 误差——这种工程诚实应成为 benchmark 报告的标准。
+
+---
+
+**一句话总结**：MAGI-2 的 vLLM-Omni 适配是一份教科书级的"**结构感知切分 + 容量导向量化 + 语义保护稀疏 + 预取-计算交错**"四板斧工程实践，其最大价值不在单点加速数字，而在于揭示了扩散 MoE 推理中**显存、算力、通信、预取四者相互牵制**的系统性权衡，以及"注意力加速反而暴露预取瓶颈"这类必须联合调优的深层耦合。
+
+---
+
+## 三、48 小时全量相关内容清单与简介 (73 篇)
+
+#### 1. [From Requests to Programs: Agent-Aware Scheduling in vLLM-Router Dec 28, 2026 · 33 min read How vLLM-Router optimizes throughput and latency for multi-turn agent inference by balancing cluster load and reusing cached work across turns. AgentX results on NVIDIA H20-3e and Ascend 9...](https://blog.vllm.ai/blog/2026-12-28-vllm-router-agent-aware-scheduling) （vLLM-Router 的 Agent 感知调度：从请求到程序的多轮推理优化）
 - **来源**: vLLM Official Blog | **方向**: 推理引擎与集群调度 | **评分**: 8.2
-- **内容介绍**: vLLM 官方博客深入介绍 vLLM-Router 如何针对多轮 Agent 推理优化吞吐与延迟。核心思路是将多轮对话视为一个程序而非独立请求，通过跨轮次复用缓存工作（如 KV Cache）并平衡集群负载，减少重复计算。文章展示了 AgentX 在 NVIDIA H20-3e 和昇腾 910C 上的实验结果，验证了该调度策略在真实 Agent 负载下的有效性。该工作将调度粒度从单请求提升到任务级，对多轮 Agent 场景的推理效率有显著提升。
+- **内容介绍**: vLLM 官方博客详解 vLLM-Router 如何针对多轮 Agent 推理进行调度优化：将 Agent 会话视为“程序”而非孤立请求，通过跨轮次复用已缓存的前缀 KV 工作、在集群层面平衡负载，降低多轮交互的重复 prefill 与排队延迟。文中给出 AgentX 在 NVIDIA H20-3e 与昇腾 910C 上的实测结果，展示吞吐与延迟收益。该工作把调度粒度从单请求提升到会话/程序级，对 Agent 场景下长上下文反复重算的推理瓶颈具有直接工程价值。
 
 #### 2. [From Vendor Forks to Native Plugins: Inside vLLM Ascend's Plugin Architecture and Evolution Dec 28, 2026 · 17 min read Two years after vLLM's hardware plugin RFC, here is how vLLM Ascend evolved across multi-process hooks, CustomOp and PluggableLayer dispatch, customized KV cache...](https://blog.vllm.ai/blog/2026-12-28-vllm-ascend-hardware-plugin) （vLLM Ascend 插件架构演进：从厂商分支到原生插件）
 - **来源**: vLLM Official Blog | **方向**: 异构硬件与端侧推理 | **评分**: 7.76
-- **内容介绍**: vLLM 官方博客回顾 vLLM Ascend 在硬件插件 RFC 发布两年后的架构演进。文章详细介绍了多进程钩子、CustomOp 与 PluggableLayer 分发、定制 KV Cache、ACLGraph 以及跨仓库 CI 等关键设计，说明如何从厂商维护的分支转向原生插件架构。该演进降低了昇腾硬件适配 vLLM 的维护成本，提升了代码复用性与上游兼容性，为其他硬件后端提供了可借鉴的插件化范式。
+- **内容介绍**: 回顾 vLLM 硬件插件 RFC 两年后 vLLM Ascend 的架构演进：从早期厂商 fork 走向原生插件，覆盖多进程 hook、CustomOp 与 PluggableLayer 分发、定制化 KV Cache 管理、ACLGraph 图捕获以及跨仓库 CI 体系。文章系统梳理了昇腾后端如何在不侵入主仓的前提下接入算子与内存管理，为国产加速卡适配 vLLM 提供了可复用的工程范式，对异构推理生态建设有较高参考价值。
 
-#### 3. [The 2KB Token: Attending Directly to a Shared Cross-Layer KV Cache](https://arxiv.org/abs/2612.40502) （2KB Token：直接注意力于共享跨层 KV Cache）
-- **来源**: arXiv | **方向**: KV Cache 与长上下文优化 | **评分**: 7.72
-- **内容介绍**: 长上下文推理受 KV Cache 瓶颈限制，Qwen3-4B 单 token bf16 KV 达 147KB。论文将所有层的 K/V 压缩 64-128 倍为单个共享 2KB int4 码，并在融合 CUDA 内核中直接对其做注意力，无需解包回 bf16；每层仅读取深度局部循环切片，逻辑缓存读取减少 2.67 倍。冻结模型权重，离线自蒸馏 KL 修复训练轻量编解码器 2.3-6.4 小时。在 Qwen3-4B、Llama-3.1-8B、Qwen3-32B 上保留 98.8-100.6% bf16 精度，32k RULER 检索 100%，与 SnapKV 组合达 1KB/token（144 倍）。24GB L4 上解码比 FlashDecoding bf16 快 7.9-9.0 倍，支持 169 个并发 32k 序列。
+#### 3. [LEND: Ultra-Long-Context Speculative Decoding Needs Only One Reader](https://arxiv.org/abs/2612.45079) （LEND：超长上下文投机解码只需一个读者）
+- **来源**: arXiv | **方向**: 投机采样与解码加速 | **评分**: 7.72
+- **内容介绍**: 针对长上下文投机解码中草稿模型需长上下文训练且 KV Cache 膨胀的问题，LEND 发现目标模型已有注意力头组能聚焦答案句，遂让草稿层仅关注最近 token，并通过冻结的该头组读取目标模型 KV Cache 获取远距离上下文。训练仅用 4K 输入即可泛化至 1M，KV Cache 固定大小。在 Qwen3.5-4B 上，LendSpark 平均每步接受 4.91 token（DSpark 为 1.87），1M 时仍达 3.97-4.31；SGLang 中解码加速 3.1-3.4 倍。
 
-#### 4. [Bits Are Cheap, Dimensions Are Not: Compression Hurts Language Models by Erasing Their Own Signal](https://arxiv.org/abs/2612.43177) （比特便宜，维度不便宜：压缩通过抹除模型自身信号损害语言模型）
-- **来源**: arXiv | **方向**: 低比特量化与精度优化 | **评分**: 7.57
-- **内容介绍**: 该工作指出 MSE 无法预测压缩对语言模型的功能损害：将 1-bit Lloyd-Max 量化隐状态放大时 MSE 增加 16%，输出 KL 散度反而降低最多 48%；在相同每 token MSE 下，丢弃主成分造成的损害是随机噪声的 5.5–11.7 倍。作者将压缩误差正交分解为信号抹除（自身状态衰减）与不相关噪声，发现模型对噪声的容忍度远高于抹除，从而统一精度与秩：3-bit 量化抹除 3%，1-bit 为 36%，丢维度为 100%。在 23 种压缩器、5 个 LLM、3 个深度、2 个领域共 460 种设置中，仅复制子空间抹除与噪声能量的合成扰动可在 96% 情况下将输出 KL 复现到 1.5 倍以内（仅误差幅度为 36%），并在 15/15 设置中预测缩放方向。门控 MLP 中 76–91% 的额外损害流经每 token 约 20% 的活跃下游神经元，该抹除惩罚在 19 个 LLM（0.4B–15B）上成立。对 sub-2-bit KV Cache，惩罚被丢弃块并重缩放衰减值，可将 GSM8K 与 HumanEval 合并准确率从 28.3% 提升至 48.4%。
+#### 4. [MAGI-2 on vLLM-Omni: Day-0 Support for OpenSource Largest MoE Diffusion Model Dec 29, 2026 · 35 min read Serving MAGI-2 on vLLM-Omni. We measured how expert precision, sparse attention and weight prefetching affect memory use and generation time.](https://blog.vllm.ai/blog/2026-12-29-magi2-day0) （vLLM-Omni 首日支持开源最大 MoE 扩散模型 MAGI-2）
+- **来源**: vLLM Official Blog | **方向**: MoE 与分布式并行通信 | **评分**: 7.46
+- **内容介绍**: 介绍在 vLLM-Omni 上 Day-0 部署开源最大规模 MoE 扩散模型 MAGI-2 的工程实践，重点测量专家精度（expert precision）、稀疏注意力与权重预取（weight prefetching）对显存占用和生成时间的影响。文章面向扩散模型推理中 MoE 专家权重体量大、访存密集的瓶颈，给出精度与预取策略的权衡数据，为多模态/扩散推理引擎的显存与延迟优化提供实证参考。
 
-#### 5. [Linear Indexer: Understanding and Accelerating DeepSeek Sparse Attention](https://arxiv.org/abs/2612.38694) （Linear Indexer：理解并加速 DeepSeek 稀疏注意力）
-- **来源**: arXiv | **方向**: KV Cache 与长上下文优化 | **评分**: 7.5
-- **内容介绍**: DeepSeek 的 Lightning Indexer 需对每个 query 与所有可见 key 打分，带来二次方预填充开销；在 DeepSeek-V4-Flash 的 256K 上下文 profile 中占预填充 GPU 忙碌时间的 33.3%。作者发现去掉其逐头 ReLU 后检索能力基本保持，由此提出免训练的 Linear Indexer：在全局扫描前将 64 个加权 query 头精确折叠为一个，把每 key 的 64 次点积降为 1 次，线性分数直接选 key，必要时用原打分器对扩大的线性候选重排。在 V4-Flash 上 256K 的 LongBench-v2 与 RULER 质量相当，H20 上索引器加速 10.4×、端到端 TTFT 加速 1.39×；DeepSeek-V3.2 128K 上 TTFT 加速 1.73×。
+#### 5. [Extracting a Bit More from Microscaling Formats](https://arxiv.org/abs/2612.45276) （从微缩放格式中再榨取一位：MXpand(4,6) 权重格式）
+- **来源**: arXiv | **方向**: 低比特量化与精度优化 | **评分**: 7.42
+- **内容介绍**: MXpand(4,6) 利用 AMD Instinct MI355X 上 MXFP4 与 MXFP6 峰值吞吐相同、且 LLM 权重组的 E8M0 缩放范围未用满两个机会，设计一种保持 4.25 bits-per-value 的权重格式：用可用缩放位在来自 FP6 格点的 4-bit 码本间选择，4-bit 索引解包为 FP6 操作数并以原生 MXFP6 算术执行。码本通过格点约束搜索构建，结合 GPTQ 等离线量化方法评估组级码本与缩放选择，并探索瓦片局部解包与一次解码复用两种策略。在 MI355X 服务实验中，MXpand 支持单 GPU 运行 Llama 3.1 405B，输出吞吐达现有优化双 GPU FP8 参考的 1.74 倍。
 
-#### 6. [LEND: Ultra-Long-Context Speculative Decoding Needs Only One Reader](https://arxiv.org/abs/2612.45079) （LEND：超长上下文投机解码只需一个读者）
+#### 6. [TreeStack: Bounded-State Tree Verification for Language Models with Recurrent Layers](https://arxiv.org/abs/2612.44947) （TreeStack：面向含循环层语言模型的有界状态树验证）
 - **来源**: arXiv | **方向**: 投机采样与解码加速 | **评分**: 7.42
-- **内容介绍**: 针对长上下文投机解码中草稿模型需长上下文训练且 KV Cache 膨胀的问题，LEND 发现目标模型的一组注意力头已读完整输入，可冻结后借给草稿层读取其 KV Cache。草稿层仅关注最近 token，并通过冻结头借用远距离上下文，从而在固定 KV Cache 大小下将 4K 训练扩展到 1M 输入。在 Qwen3.5-4B 上，LendSpark 在 32K-1M 长输入集平均每步接受 4.91 个 token（DSpark 为 1.87），SGLang 中解码速度达目标模型单独解码的 3.1-3.4 倍。
+- **内容介绍**: 针对含循环层模型树状投机解码中兄弟分支覆盖父状态、需克隆大量状态的问题，TreeStack 提出无快照的精确循环树验证器：采用 Ershov-Last 调度使活跃辅助状态槽达到对数下界，跨循环层共享栈，配合无快照短卷积与融合跨层状态提交；在共享批预算下用 LexTopK 确定性选择祖先闭合子树。在 SGLang 中实现，覆盖 Gated DeltaNet、Kimi Delta Attention、Mamba-2 等模型，每请求循环验证内存降低 28-70 倍，扩展 KV 与前缀缓存容量。
 
-#### 7. [TreeStack: Bounded-State Tree Verification for Language Models with Recurrent Layers](https://arxiv.org/abs/2612.44947) （TreeStack：面向循环层语言模型的有界状态树验证）
-- **来源**: arXiv | **方向**: 投机采样与解码加速 | **评分**: 7.42
-- **内容介绍**: 树状投机解码在含循环层（Gated DeltaNet、Kimi Delta Attention、Mamba-2）的混合模型中，因原地状态更新会覆盖兄弟分支所需的父状态，迫使快照式验证器逐节点克隆大状态，挤占 KV 与前缀缓存。TreeStack 提出无快照的精确循环树验证器：采用 Ershov-Last 调度使活跃辅助状态槽达到对数下界，跨所有循环层共享栈，配合无快照短卷积与融合跨层状态提交；在共享批预算下用 Target-Only 验证使期望收益可加，并用 LexTopK 在单个 GPU block 内确定性选出祖先闭合子树。在 SGLang 上实现，将每请求循环验证内存降低 28×–70×，扩展 KV 与前缀缓存容量，并持续优于同宽度的逐节点快照验证。
+#### 7. [Sol-Attn2: Unifying Attention Sparsification and Quantization for Efficient Video Generation](https://arxiv.org/abs/2612.45446) （Sol-Attn2：统一注意力稀疏化与量化以加速视频生成）
+- **来源**: arXiv | **方向**: 高性能算子与图编译 | **评分**: 7.35
+- **内容介绍**: Sol-Attn2 针对扩散 Transformer 视频生成中长序列二次注意力瓶颈，指出在 Blackwell GPU（如 B300）上简单叠加块稀疏与 4-bit 矩阵乘无法复合加速，因为延迟被 softmax 开销和 I/O 密集的逐块键平滑主导。它利用未选中块质心近似所需的粗粒度分数与逐块键平滑分数一致，在一次在线 softmax 中实现“精确或近似”执行与“近似即平滑”：未选中块复用粗分数做质心近似，选中块执行 4-bit 注意力并将粗分数折回作为键平滑补偿，零额外 HBM I/O。同时通过次正规映射编码将注意力分数直接转为 NVFP4 概率，绕过慢速特殊函数。
 
-#### 8. [Extracting a Bit More from Microscaling Formats](https://arxiv.org/abs/2612.45276) （从 Microscaling 格式中再榨取一点：MXpand(4,6) 权重格式）
-- **来源**: arXiv | **方向**: 低比特量化与精度优化 | **评分**: 7.35
-- **内容介绍**: MXpand(4,6) 是一种权重格式，利用 AMD MI355X GPU 上 MXFP4 与 MXFP6 峰值吞吐相同以及 LLM 权重组仅使用部分 E8M0 缩放范围的特点，用可用缩放位在 FP6 格点派生的 4 位码本间选择，保持 4.25 BPV 的紧凑存储，并将 4 位索引解包为 FP6 操作数用原生 MXFP6 算术执行。通过格点约束搜索构建码本，结合 GPTQ 等离线量化方法评估组级码本与缩放选择。在 MI355X 上实现 Llama 3.1 405B 单 GPU 执行，输出吞吐达优化双 GPU FP8 参考的 1.74 倍。
-
-#### 9. [FlashAdapter-KV: Post-Training Cross-Layer Latent Indexing for SSD-Based Sparse Attention Serving](https://arxiv.org/abs/2612.39343) （FlashAdapter-KV：面向 SSD 稀疏注意力服务的训练后跨层潜在索引）
+#### 8. [CacheSplice: An Efficient Self-Speculative System for Long-Context Large Language Model Inference](https://arxiv.org/abs/2612.45583) （CacheSplice：面向长上下文 LLM 推理的高效自投机系统）
 - **来源**: arXiv | **方向**: KV Cache 与长上下文优化 | **评分**: 7.35
-- **内容介绍**: 针对 KV 缓存超出 HBM 后卸载到 NVMe SSD 时，同层稀疏选择器会把 SSD 读延迟暴露在解码关键路径上的问题，FlashAdapter-KV 提出训练后跨层潜在索引：采用保留头结构的跨 M 层组共享 INT4 锚点键、零初始化 Pre-RoPE 有符号 w=4 软探针池化、Complex RRR 预热单层图 Mass-KL 蒸馏（50M token，主干冻结），以及无 GIL 的 4 KiB 异步 O_DIRECT SSD 引擎（io_uring/KAIO）。在冻结的 Qwen3-8B 上维持 18.0 B/tok/layer 的常驻索引预算，将 32K MK3 恢复至 90.0%/92.0%，RULER-128K 达 68.77%，32K Long-CoT AIME 匹配全 KV，128K B=32 解码达 81.38 tok/s。
+- **内容介绍**: 针对长上下文推理中 KV Cache 占用 GPU 内存与解码速度瓶颈，CacheSplice 提出低比特 KV 表示驻留 GPU 用于草稿，残差位卸载至主机内存；通过混合精度验证仅对重要条目拼接残差位，其余使用低比特 KV，并开发直接计算低比特 KV 的高效注意力内核。在 A100 上，GPU 内 KV Cache 减少最高 5.5 倍，解码吞吐较 vLLM 提升最高 3.3 倍，精度与全精度推理匹配。
 
-#### 10. [SpliceServe: Making Position-Independent KV Caching Pay Off for Concurrent Reasoning](https://arxiv.org/abs/2612.45125) （SpliceServe：让位置无关 KV 缓存并发推理真正获益）
+#### 9. [ZeroLattice: Running a 95B Language Model at 2M Context on a Single 32 GB RTX 5090](https://arxiv.org/abs/2612.47041) （ZeroLattice：在单张 32GB RTX 5090 上以 2M 上下文运行 95B 语言模型）
+- **来源**: arXiv | **方向**: 异构硬件与端侧推理 | **评分**: 7.35
+- **内容介绍**: 95.2B 的 Mistral 5 Nano 原生 4-bit 需 58GB，超出 32GB RTX 5090，权重溢出到内存则速度跌至 3.3 tok/s；且每 token 读取字节中 87.7% 为非 MoE 部分，Python 开销、KV 增长与循环状态回滚进一步拖慢 GPU。ZeroLattice 用 C++20/CUDA 独立引擎在 420W 功耗墙内将全模型驻留显存、零主机权重卸载，结合混合精度压缩与双流执行、快速词表筛选、Linux 大页与 NVMe 分层的 2-bit 稀疏 KV 压缩，以及带精确循环回滚的压缩投机草稿器。实现 320–333 tok/s 原始解码、10k tok/s prefill 与 2M token 单卡上下文驻留，AIME 2025 得分 93.33%。
+
+#### 10. [PinForge-QuasiQuant: GPU-Native DC-Centered Hadamard Lloyd-Max KV-Cache, Live 4K-16K transformers.Cache, and 36/36-Win Vector Compression](https://arxiv.org/abs/2612.42842) （PinForge-QuasiQuant：GPU 原生 DC 中心化 Hadamard Lloyd-Max KV-Cache 编解码与 4K-16K 实时压缩）
+- **来源**: arXiv | **方向**: KV Cache 与长上下文优化 | **评分**: 7.35
+- **内容介绍**: 针对长上下文解码中 KV Cache 主导显存与带宽的问题，本文发现 Qwen2.5 第 0 层 Key 存在极端静态通道偏置（DC 能量占比 99.95%），证明先减通道均值再正交旋转可将旋转后 Key MSE 降低 450~2000 倍。PinForge-QuasiQuant 采用零训练字节打包编解码：FP16 均值减法、两轮交错 FWHT、Panter-Dite 高斯 Lloyd-Max 量化与逐 token MMSE 缩放，并提供 Triton CUDA 与 MLX Metal 融合内核。A100 上 16K token×28 层 4-bit 仅 22.9ms（较 PyTorch 快 4.48 倍），KV 显存从 899MB 降至 233MB（4-bit）与 121MB（2-bit），保持 86.1% BF16 速度。
+
+#### 11. [REDKNOT-MLA: Cross-Prefix Deep-State Reuse for Multi-Agent Systems on DeepSeek-V4.1-Flash](https://arxiv.org/abs/2612.46785) （REDKNOT-MLA：DeepSeek-V4.1-Flash 上多智能体系统的跨前缀深度状态复用）
+- **来源**: arXiv | **方向**: KV Cache 与长上下文优化 | **评分**: 7.35
+- **内容介绍**: 多智能体工作流以 DAG 形式反复消费相同源文件、工具输出和检索文档，但角色提示不同导致精确前缀缓存失效，未缓存 prefill token 占 44%-69%，关键路径上达 54%-87%。REDKNOT-MLA 在 DeepInfer 之上为 DeepSeek-V4.1-Flash 实现非侵入式跨前缀深度状态复用运行时，部署于 8 卡华为昇腾 950DT NPU 集群，在不牺牲精度的前提下大幅降低多智能体推理成本。
+
+#### 12. [LLaDA3.0-Live: Listening, Speaking, and Delegating in Real-Time Full Duplex](https://arxiv.org/abs/2612.44721) （LLaDA3.0-Live：实时全双工中的听、说与委托）
+- **来源**: arXiv | **方向**: 推理系统综合架构 | **评分**: 7.35
+- **内容介绍**: LLaDA3.0-Live 是开源全双工语音到语音模型，集成流式音频编码器、7.9B MoE 语言主干 Thinker（1.3B 激活）和流式音频解码器 Talker。为降低延迟，Thinker 在共享主干中联合优化自回归与块扩散目标实现自投机解码，Talker 首帧延迟约 10ms 并细粒度控制韵律情感。模型在对话动态基准得分 94.3（600ms 中断、990ms 恢复延迟），Full-Duplex-Bench v3 得分 53，流式语音合成质量超越 GPT-Realtime-2。
+
+#### 13. [Read Once, Loop Many: Fast Long-Context Decoding for Looped Language Models](https://arxiv.org/abs/2612.46794) （Read Once, Loop Many：循环语言模型的高效长上下文解码）
 - **来源**: arXiv | **方向**: KV Cache 与长上下文优化 | **评分**: 7.27
-- **内容介绍**: SpliceServe 针对并发长推理中检索文档重复但前缀缓存命中率低的问题，改进位置无关缓存（PIC）的实用化。它将修复计算按层组切片并与解码步骤交错，避免分块重读权重导致解码停顿；单 GPU 副本共享主机内存 KV 缓存，每节点每文档仅预计算一次。控制器基于模型-GPU 时序剖面权衡修复成本与前缀节省，动态选择 PIC 或前缀缓存并适应负载。在 H20 上五个推理模型（8B-235B）上，稠密模型吞吐达 SGLang 主机内存前缀缓存的 1.60-3.00 倍，MoE 模型 1.19-1.43 倍，同时解码暂停 90 分位保持在 0.109-0.223 秒。
+- **内容介绍**: 循环语言模型每 token 多次复用同一层块，每次循环都重读整个 KV Cache，4K 上下文 32 次循环单 token 读取 11GB，64 并发时占解码步 82%。ROLM 将上下文分块视为 MoE 专家，在 32 次循环中仅 3 次全专家运行，其余循环仅执行路由与最可信单专家，无需训练与校准。在 vLLM 中将注意力内存流量降至 15%，Huginn 解码步快 3.3 倍，Dory2.0-4B 在 128K 上下文快 1.7 倍，精度损失在 1 点内。
 
-#### 11. [FastRSI Technical Report: Fast, Non-Intrusive Recursive Self-Improvement on Production Inference Engines](https://arxiv.org/abs/2612.45300) （FastRSI 技术报告：生产推理引擎上的快速非侵入式递归自改进）
-- **来源**: arXiv | **方向**: 推理系统综合架构 | **评分**: 7.2
-- **内容介绍**: FastRSI 提出一种可移除的闭环优化系统，用于未修改的生产推理引擎，通过五方法适配器实现无分支集成。其运行时替换引擎代际（调度器、内存池、捕获图）而非工作进程，在 SGLang 压力测试中重建代际仅需 4.4-8.8 秒，511GB MoE 上为 13.6-30.2 秒；不兼容编辑使用工作组替换并预 CUDA 暂存与权重库复用。内部性能模型 RevaFX 在虚拟时钟上重放未修改的 Python 调度器，结合 FX 容量检查与候选排序。新上游进程零依赖认证提升产物。在 DeepSeek-V4.1-Flash 等模型上达到 2.26 倍吞吐。
-
-#### 12. [Efficient Serving of LLM Agents on MoE Models](https://arxiv.org/abs/2612.44757) （MoE 模型上 LLM Agent 的高效服务）
-- **来源**: arXiv | **方向**: MoE 与分布式并行通信 | **评分**: 7.2
-- **内容介绍**: 针对 Agent 工作流在 MoE 模型上服务时专家数据移动瓶颈与高层工作流行为割裂的问题，论文提出 slice 抽象，表示请求在 Agent 工作流中的角色，并发现每个 slice 偏好激活特定专家块。系统在生成前已知请求的 slice，因此按 slice 而非请求进行调度，将每个 slice 导向专用 GPU 池以提高专家局部性，并提前预置专家工作集，支持 HBM+CPU DRAM 卸载与多 GPU 场景。在 SGLang 中实现，相同 TBT 预算下解码吞吐提升最高 1.40 倍（专家并行）、1.45 倍（CPU DRAM 卸载）和 1.39 倍（单 GPU）。
-
-#### 13. [KV-Kashin: Codebook-Free Two-Bit KV-Cache Compression](https://arxiv.org/abs/2612.44913) （KV-Kashin：无码本的两比特 KV 缓存压缩）
-- **来源**: arXiv | **方向**: 低比特量化与精度优化 | **评分**: 7.2
-- **内容介绍**: 现有 2-bit KV key 量化器要么在白噪声假设下选旋转导致困难检索任务急剧退化，要么依赖向量量化码本增加解码查表开销。KV-Kashin 提出无解码查表的 2-bit key 量化器：将每个 key 表示为两个符号向量加打包标量增益，在固定随机 DCT 基下实现 2.125 bit/元素（d=128），结合查询加权的符号精化编码器与按量化器实测注意力加权误差拟合的闭式逐头变换更新。在单张 H200 的 SGLang 服务中，KV 容量相对 BF16 扩大 6.9×，端到端吞吐提升至 1.3×，冷启动满批稳态解码加速 1.35×（最高 2.26×），32K WikiText-2 困惑度为 2-bit 方法最低，RULER-13 领先所有变换基线 7 分以上。
-
-#### 14. [Gumbo: Gumbel Optimized High-Temperature Speculative Sampling](https://arxiv.org/abs/2612.44440) （Gumbo：面向高温采样的 Gumbel 优化投机采样）
+#### 14. [Draft Sparse Attention for Parallel Speculative Decoding](https://arxiv.org/abs/2612.46644) （DSparse：面向并行投机解码的草稿稀疏注意力）
 - **来源**: arXiv | **方向**: 投机采样与解码加速 | **评分**: 7.2
-- **内容介绍**: 针对 EAGLE 等动态草稿树在高温采样下因贪心草稿导致接受率下降的问题，Gumbo 提出基于 Gumbel 分数的草稿树扩展与重排序方法，仅需 O(|V|) 计算即可实现无偏分布校正，避免朴素方法 O(|V|^k) 的不可行开销。Gumbo 具有草稿器无关性，验证阶段无需草稿分布，并推广了无通信耦合与 Gumbel 采样理论。实验表明其在高温度设置下提升平均接受长度与加速比。
+- **内容介绍**: 针对并行投机解码中草稿阶段延迟随上下文增长的问题，论文提出 DSparse：通过注意力重构（Attention Reconstruction）策略复用目标模型已计算的注意力权重，无需额外 indexer 即可选出 Top-K 最相关上下文作为草稿模型的稀疏 KV，降低 KV Cache 传输开销与草稿延迟；并引入局部增强接管局部依赖建模，使稀疏注意力专注长程检索。在 DFlash 与 DSpark 上，DSparse 的接受长度优于 SWA 与 LongSpark，甚至超过原生全注意力基线。
 
-#### 15. [Knock! Knock! Nobody Home: KV Pages Evicted for Good, Revealing Only Length](https://arxiv.org/abs/2612.43371) （Knock! Knock! Nobody Home：KV 页被永久驱逐，仅暴露长度）
+#### 15. [RelaySpec: Adapting Frozen Speculative Drafters With Linear Maps](https://arxiv.org/abs/2612.46444) （RelaySpec：用线性映射适配冻结的投机采样草稿模型）
+- **来源**: arXiv | **方向**: 投机采样与解码加速 | **评分**: 7.2
+- **内容介绍**: RelaySpec 解决依赖目标模型中间特征的投机草稿模型难以跨目标复用的痛点：当目标模型更换或 LoRA 微调导致特征偏移/维度变化时，草稿模型性能骤降。该方法冻结草稿 Transformer，仅学习新目标特征到草稿输入空间的线性变换。将 Qwen3-4B 草稿迁移至 Qwen3-8B 时，在数学、代码、对话任务上达到原生草稿吞吐的 94–100%；反向迁移达 88–97%；混合数据单次拟合在 Spec-Bench 上达 99.4%。跨模型族适配 Llama3.1-8B 时加速 1.83 倍；在五个 LoRA 微调目标上平均加速未适配 DFlash 草稿 1.40 倍，最高 2.42 倍。在 vLLM 服务中，一个冻结草稿可同时服务 Qwen3-4B、其 LoRA 微调版和 Qwen3-8B，吞吐达基线的 2.91–3.83 倍。
+
+#### 16. [Efficient Serving of LLM Agents on MoE Models](https://arxiv.org/abs/2612.44757) （MoE 模型上 LLM Agent 的高效服务）
+- **来源**: arXiv | **方向**: MoE 与分布式并行通信 | **评分**: 7.2
+- **内容介绍**: 针对 MoE 模型服务 Agent 工作流时专家数据移动瓶颈，提出“slice”抽象表示请求在 Agent 工作流中的角色，发现每个 slice 偏好激活特定专家块。系统在生成前已知 slice，据此将请求调度到专用 GPU 池，提升专家局部性，并提前预取专家工作集（支持 CPU DRAM 卸载与多 GPU 场景）。在 SGLang 中实现，相同 TBT 预算下，专家并行解码吞吐提升最高 1.40 倍，CPU DRAM 卸载提升 1.45 倍，单 GPU 提升 1.39 倍。
+
+#### 17. [Bifocal: Decoupled Near-Private and Far-Shared KV Drafting for Long-Context Speculative Decoding](https://arxiv.org/abs/2612.47059) （Bifocal：面向长上下文投机解码的近私有与远共享解耦 KV 草稿）
+- **来源**: arXiv | **方向**: 投机采样与解码加速 | **评分**: 7.2
+- **内容介绍**: 长上下文投机解码中，O(1) 滑窗草稿丢失远距证据，全历史草稿的 O(L) KV 缓存又挤占并发请求或需主机卸载。Bifocal 保留 O(1) 私有环形缓存处理近邻 token，并用目标模型某一层作为无参数选择器直接从目标 KV 读取远距上下文；对 MLA 目标，MLA Bifocal 草稿在近远状态间共享压缩布局；针对 GQA 目标近远 KV 混合导致末层远距注意力饥饿的问题，提出 Bifocal-Anchor 用目标 KV 基上的学习局部残差对齐近远子空间。在 128K 上下文下私有草稿 KV 减少超 99.6% 且无需主机卸载，在五个长上下文检索与 agent 基准上取得最高接受率。
+
+#### 18. [Gumbo: Gumbel Optimized High-Temperature Speculative Sampling](https://arxiv.org/abs/2612.44440) （Gumbo：面向高温采样的 Gumbel 优化投机采样）
+- **来源**: arXiv | **方向**: 投机采样与解码加速 | **评分**: 7.2
+- **内容介绍**: 现有 EAGLE 类动态草稿树投机采样隐含草稿温度 T=0（贪心草稿），在目标模型高温采样时接受率骤降；朴素引入 T>0 草稿会破坏分布正确性，精确修复需 O(|V|^k) 计算。Gumbo 提出面向高温场景的投机采样算法，仅需 O(|V|) 计算，且验证阶段无需草稿分布（drafter-invariant），通过基于 Gumbel 分数而非草稿概率扩展与重排动态草稿树，提升平均接受长度与加速比。其核心是多草稿广义化的无通信耦合与 Gumbel 采样理论，替换 EAGLE-3 的采样策略后在高温度下保持无损加速。
+
+#### 19. [DStream: Parallel Speculative Decoding with Streaming Target Features](https://arxiv.org/abs/2612.46599) （DStream：基于流式目标特征的并行投机解码）
+- **来源**: arXiv | **方向**: 投机采样与解码加速 | **评分**: 7.2
+- **内容介绍**: 针对并行草稿模型后位预测精度下降、早期错误阻塞后续接受的问题，DStream 利用目标模型隐藏状态的渐进可用性，在验证过程中重叠生成与精炼草稿：先对提交块重打分预测验证结果，再基于中间层特征生成初始续写，并随更深层特征可用而修正预测，使多轮草稿与单次目标验证重叠。在 Qwen3-4B/8B 七个基准上，块大小 32 时全部 28 个设置均优于 DFlash，贪心加速最高 5.56 倍，随机采样 4.14 倍。
+
+#### 20. [EchoCUA: Accelerating Computer-Use Agents with Lossless Speculation on Tokens and Screenshots](https://arxiv.org/abs/2612.47105) （EchoCUA：面向计算机使用代理的 Token 与截图无损投机加速）
+- **来源**: arXiv | **方向**: 投机采样与解码加速 | **评分**: 7.2
+- **内容介绍**: 针对计算机使用代理（CUA）中多模态 LLM 调用与界面更新等待导致的 GPU 利用率低、解码重复问题，EchoCUA 提出无损加速系统：解码时合并历史响应检索的候选续写与轻量草稿模型，构建投机树单次前向验证；动作后利用自适应视觉稳定提前释放截图，并并发预填充共享上下文及对候选截图投机推理。在 OSWorld 和 MobileWorld 上实现 1.55x-3.09x 解码加速，端到端任务时间降低 39.7-53.8%，任务成功率不变。
+
+#### 21. [FastRSI Technical Report: Fast, Non-Intrusive Recursive Self-Improvement on Production Inference Engines](https://arxiv.org/abs/2612.45300) （FastRSI 技术报告：生产推理引擎上的快速非侵入式递归自改进）
+- **来源**: arXiv | **方向**: 推理引擎与集群调度 | **评分**: 7.13
+- **内容介绍**: FastRSI 针对在生产推理引擎上测试调度器、内存池或 GPU 内核局部修改时冷重启耗时数分钟的问题，提出可移除的闭环优化系统。其运行时替换引擎代际（调度器、内存池、已捕获图）而非工作进程：基于常驻工作进程、通信器和权重的原生构造器在 SGLang 压力套件上 4.4–8.8 秒重建代际，511 GB MoE 上 13.6–30.2 秒；不兼容修改使用带预 CUDA 暂存与权重库复用的工作组替换。内部性能模型 RevaFX 在虚拟时钟上重放未修改的 Python 调度器，结合 FX 容量检查与候选排序。在 DeepSeek-V4.1-Flash 与 SGLang-Diffusion 上跨 RTX PRO 5000、H20、H800 集群评估，达到基线 2.26 倍吞吐。
+
+#### 22. [KV-Kashin: Codebook-Free Two-Bit KV-Cache Compression](https://arxiv.org/abs/2612.44913) （KV-Kashin：无码本的两比特 KV 缓存压缩）
 - **来源**: arXiv | **方向**: KV Cache 与长上下文优化 | **评分**: 7.13
-- **内容介绍**: 论文指出 KV 驱逐方法常以保留 token 数比较，但服务系统按固定大小页回收内存。作者证明：若页的驱逐分数仅由该页自身的 key 计算，则固定容量下的在线决策与全知 hindsight 策略保留完全相同的集合，因此每次决策都是终局，被驱逐页可立即归还分配器且无需拷贝。基于此对 14 种驱逐分数分类，并在 1.7B–8B 三个模型上测量：查询相关分数在线决策损失高达 46.15 个准确率点，而页分数最多 1.54。EvictOnce 以 368 行 Python 接入 vLLM，无新内核与新内存布局，关闭驱逐时逐 token 复现原版，相同 KV 内存下可运行 1.45–1.68× 请求数，输出吞吐提升 1.17–1.39×。
+- **内容介绍**: 现有两比特 KV key 量化器或在白噪声假设下选旋转导致困难检索退化，或依赖向量量化码本增加解码查表开销。KV-Kashin 提出无解码查表的两比特 key 量化器：将每个 key 表示为固定随机 DCT 基下的两个符号向量加打包标量增益（d=128 时 2.125 bit/元素，可扩展至 3-4 bit），结合查询加权符号精化编码器与按量化器实测注意力加权误差拟合的闭式逐头变换更新。在单张 H200 的 SGLang 服务中 KV 容量较 BF16 扩大 6.9x，端到端吞吐最高 1.3x，冷启动满批稳态解码加速超 1.35x（最高 2.26x），32K WikiText-2 困惑度在两比特方法中最低。
 
-#### 16. [Obscura: Reshaping MoE Computation with Hidden Communication](https://arxiv.org/abs/2612.44469) （Obscura：以隐藏通信重塑 MoE 计算）
-- **来源**: arXiv | **方向**: MoE 与分布式并行通信 | **评分**: 7.13
-- **内容介绍**: Obscura 观察到 MoE 流水线执行中残余负载不均衡导致的计算尾部会暴露通信气泡，进而利用隐藏通信进行跨服务器专家复制而不延长关键路径。该系统基于执行反馈推导通信预算，动态重平衡专家计算并隐藏新增通信。在 64 张 H20 GPU 上，64 路专家并行下算法带宽较 MoonEP 提升最高 19.6%，完整预填充首 token 时间降低 13.2%，集成 Megatron-LM 后 rank 级偏斜降低 22.4%，训练迭代时间减少 6.0%。
+#### 23. [When Mismatches Overlap: Concurrent Verification for Speculative Decoding](https://arxiv.org/abs/2612.46503) （当失配重叠：投机解码的并发验证）
+- **来源**: arXiv | **方向**: 投机采样与解码加速 | **评分**: 7.13
+- **内容介绍**: 严格验证在首个失配处停止并丢弃后续草稿，浪费目标模型已算出的后续位置预测；延迟验证虽利用后续输出作为证据，但多个失配可能同时待决，现有方法仅处理最早失配而限制草稿复用。PEND 提出并发验证器，为每个待决失配维护独立状态并共享后续目标预测，按目标相对支持度自适应证据需求、以目标置信度加权后续观测，待所有待决失配解决后才提交草稿段。仅使用当前验证轮已缓存的目标输出，在两个模型家族、四个基准上相对 vanilla SD 提升吞吐 46.6-70.3%（平均 57.2%），同时保持任务质量。
 
-#### 17. [[ggml-org/llama.cpp Release] b13791](https://github.com/ggml-org/llama.cpp/releases/tag/b13791) （llama.cpp 修复 SWA 缓存槽位恢复时窗口外单元被回收的问题）
-- **来源**: GitHub llama.cpp | **方向**: KV Cache 与长上下文优化 | **评分**: 7.07
-- **内容介绍**: llama.cpp 在启用 --swa-full 时，滑动窗口注意力缓存虽为全尺寸，但 find_slot 仍会回收窗口外的单元，且 state_write 会跳过这些单元，导致恢复的槽位若偏离窗口过深则需完全重新处理。本次提交新增 swa_keep_all 标志，在 find_slot 的两条回收路径和 state_write 中检查该标志，保留所有 SWA 单元。注意力掩码不变。新增服务器测试验证：在 64 token 窗口下，恢复的槽位可复用窗口外的前缀。该修复提升了 SWA 模型在槽位保存/恢复场景下的前缀复用效率，减少重复计算。
+#### 24. [DSparse: Long-Context KV Retrieval for Parallel Speculative Decoding](https://arxiv.org/abs/2612.45354) （DSparse：面向并行投机解码的长上下文 KV 检索）
+- **来源**: arXiv | **方向**: 投机采样与解码加速 | **评分**: 7.13
+- **内容介绍**: 针对并行投机草稿模型在长序列下缓存全部目标隐藏状态开销大、局部窗口又丢失早期关键信息的问题，DSparse 利用离线选出的四个目标注意力头，从目标模型现有 KV Cache 中稀疏检索连续 KV 片段，并对齐旋转位置编码，使每个草稿层仅需关注局部上下文和最多 32 个检索条目。在三个目标模型、六个长上下文与智能体基准上，贪心平均接受长度较 DFlash 2 提升 14.9%-21.2%，单请求解码加速 11.5%-19.2%。
 
-#### 18. [WicketKV: Coordinating KV Cache I/O and GPU Admission in LLM Serving](https://arxiv.org/abs/2612.39579) （WicketKV：协调 KV Cache I/O 与 GPU 准入的 LLM 服务系统）
+#### 25. [[ggml-org/llama.cpp Release] b13806](https://github.com/ggml-org/llama.cpp/releases/tag/b13806) （llama.cpp b13806：HIP 改进 wmma mmq-few 内核并移植到 CDNA mfma）
+- **来源**: GitHub llama.cpp | **方向**: 高性能算子与图编译 | **评分**: 7.07
+- **内容介绍**: llama.cpp 构建 b13806 优化 HIP 后端的 wmma mmq-few 量化矩阵乘内核，并将其移植到 CDNA 架构的 mfma 指令路径。该工作针对 AMD GPU 上小批量（few-token）解码阶段的量化 GEMM 效率，利用 CDNA 矩阵核心提升低 batch 推理吞吐，是 llama.cpp 在 ROCm 平台上算子级性能打磨的典型提交，对 AMD 端推理性能有实际收益。
+
+#### 26. [SpliceServe: Making Position-Independent KV Caching Pay Off for Concurrent Reasoning](https://arxiv.org/abs/2612.45125) （SpliceServe：让位置无关 KV 缓存并发推理真正获益）
 - **来源**: arXiv | **方向**: KV Cache 与长上下文优化 | **评分**: 7.05
-- **内容介绍**: 分层 KV Cache 中从 SSD 取回 KV 可能慢于重计算，SGLang 的超时重计算仍可能取回随后被丢弃的页面，且及时取回的页面也可能在使用前被驱逐。WicketKV 提出控制平面协调存储 I/O 与 GPU 准入：Page Lifecycle Ledger 区分传输丢弃与使用前驱逐，仅在观察到驱逐后推进就绪请求，并按紧急请求等待时间限制推进；StreamRelease 在读取威胁截止时间且重计算更快时跨张量并行 rank 协调提前停止，保留最长连续前缀；后台写分块以让读穿插。在 Llama 3.1 8B + SATA SSD 上提升平均 TTFT 目标达成率。
+- **内容介绍**: SpliceServe 针对推理请求中文档组合与顺序多变导致前缀缓存命中率低、重复预填充主导 GPU 时间的问题，改进位置无关缓存（PIC）服务。它不将跨文档注意力修复拆成会重读权重的 token 块，而是切成层组并与解码步交错执行，避免并发解码停顿超过一秒；单 GPU 副本共享主机内存 KV 缓存，每节点每文档仅预计算一次。控制器基于一次模型-GPU 时序剖析权衡修复成本与预填充节省，选择 PIC 或前缀缓存并随负载自适应重算。在 H20 上五个 8B–235B 推理模型、17 个模型-负载设置中，稠密模型吞吐达 SGLang 主机内存前缀缓存的 1.60–3.00 倍，MoE 达 1.19–1.43 倍，且每请求最长解码停顿的 90 分位保持在 0.109–0.223 秒。
 
-#### 19. [DSparse: Long-Context KV Retrieval for Parallel Speculative Decoding](https://arxiv.org/abs/2612.45354) （DSparse：面向并行投机解码的长上下文 KV 检索）
-- **来源**: arXiv | **方向**: 投机采样与解码加速 | **评分**: 7.05
-- **内容介绍**: 针对并行投机草稿器在长序列下缓存全部隐藏状态代价高昂、局部窗口又丢失早期重复段落的问题，DSparse 利用目标模型现有 KV 缓存进行稀疏检索：离线选取四个注意力头定位连续 KV 片段，对齐旋转位置后每轮最多检索 32 个条目与局部上下文联合注意力。在三个目标模型、六个长上下文与 Agent 基准上，贪心平均接受长度较 DFlash 2 提升 14.9%-21.2%，单请求解码加速 11.5%-19.2%。
+#### 27. [Revisiting Execution and Persistence Granularity for Hybrid LLM Prefill](https://arxiv.org/abs/2612.44169) （重新审视混合模型预填充的执行与持久化粒度）
+- **来源**: arXiv | **方向**: 推理引擎与集群调度 | **评分**: 7.05
+- **内容介绍**: 针对 PCIe GPU 集群上混合模型（含循环状态与稀疏注意力）预填充的流水线气泡与状态缓存压力问题，提出双时间尺度调度器，将执行分块粒度与循环状态持久化粒度解耦：快速负载感知控制器选择执行块大小，慢速检查点步长控制器管理状态持久化。在 SGLang 中实现，于 8-GPU PCIe 集群服务稠密与 MoE 模型，缓解了小块导致的缓存驱逐与重计算放大。
 
-#### 20. [FloodGate: Request Reordering and Throttled Admission for Offline LLM Batch Inference](https://arxiv.org/abs/2612.43420) （FloodGate：离线 LLM 批量推理的请求重排与限流准入）
+#### 28. [LegatoServe: Goodput-Optimized Serving for Real-Time Streaming Text-to-Speech](https://arxiv.org/abs/2612.46294) （LegatoServe：面向实时流式 TTS 的 goodput 优化服务系统）
+- **来源**: arXiv | **方向**: 推理引擎与集群调度 | **评分**: 7.05
+- **内容介绍**: 流式 TTS 服务需同时满足首音频延迟（TTFA）与播放连续性 SLO，且首音频需多步 AR 解码后才由 vocoder 输出，与文本生成 prefill 即出首 token 不同。LegatoServe 将首音频生成与大 batch 续解码分离到专用 prefill、初始解码与续解码池，请求在帧边界迁移并由缓冲音频掩盖切换，使续解码 GPU 可组成大 batch 而不拖慢 TTFA；配合 profile 驱动的容量规划、时长感知路由、突发下的播放松弛调度与状态复用音频解词器。在 24 张 H20 上，200ms TTFA 与无卡顿 SLO 下 goodput 较单体与 AR/vocoder 拆分基线最高提升 4.55x 与 2.84x。
+
+#### 29. [Obscura: Reshaping MoE Computation with Hidden Communication](https://arxiv.org/abs/2612.44469) （Obscura：以隐藏通信重塑 MoE 计算）
+- **来源**: arXiv | **方向**: MoE 与分布式并行通信 | **评分**: 7.05
+- **内容介绍**: 针对 MoE 系统跨服务器残余负载不均导致关键路径上的服务器级计算尾部、并暴露流水线通信气泡的问题，Obscura 提出反馈驱动的运行时：从执行反馈推导通信预算，据此跨服务器重平衡专家计算，并将新增通信隐藏在计算之后，实现不延长关键路径的跨服务器专家复制。在 64 张 H20 GPU 的生产级 MoE 负载上，64 路专家并行下算法带宽较 MoonEP 最高提升 19.6%，完整预填充 TTFT 降低 13.2%；集成 Megatron-LM 后 rank 级偏斜降低 22.4%，训练迭代时间减少 6.0%。
+
+#### 30. [Profiling Batch-1 Serving for a Frozen 552B Sparse MoE: Bandwidth Walls, Limits of Linear Reconstruction, and Geometry-Aware Approximations](https://arxiv.org/abs/2612.38926) （冻结 552B 稀疏 MoE 的 Batch-1 服务剖析：带宽墙、线性重建极限与几何感知近似）
+- **来源**: arXiv | **方向**: MoE 与分布式并行通信 | **评分**: 7.05
+- **内容介绍**: 论文研究冻结 552B 稀疏 MoE 在 batch-size-1、冷提示和慢尾吞吐约束下的服务性能。在双路 DDR4 主机、两块 Tesla P40 和 1GbE 外部表服务器上，预注册证伪实验发现：批量 TCP 将外部表获取延迟从 129.7 降至 0.685 ms/token，p05 解码从 3.95 提升至 11.49 tok/s；即使 100% oracle 接受，宽度-8 验证 p05 仅 16.49/16.04 tok/s，平均轮次读取 7.225/13.275 GB；零读取岭回归未通过预注册门限；压缩状态恢复达到代码 KL 0.0486；LogSumExp 梯度面减少层 20 时间 15.1-28.5% 但未严格输出一致。
+
+#### 31. [vime v0.4.0 — High-Performance, Reliable RL Training Across Hardware Platforms Dec 29, 2026 · 11 min read Faster rollouts, sparse weight sync, and Ascend support in vime v0.4.0.](https://blog.vllm.ai/blog/2026-12-29-vime-v0-4-0) （vime v0.4.0：跨硬件平台的高性能可靠 RL 训练）
+- **来源**: vLLM Official Blog | **方向**: 推理引擎与集群调度 | **评分**: 7.02
+- **内容介绍**: vLLM 官方博客介绍 vime v0.4.0 版本，聚焦强化学习训练中的推理 rollout 环节：通过更快的 rollout 执行、稀疏权重同步机制降低训练与推理之间的权重传输开销，并新增对昇腾（Ascend）硬件平台的支持，以提升跨硬件平台的 RL 训练性能与可靠性。该版本延续 vime 作为 vLLM 生态中 RL 训练推理协同组件的定位，面向大规模 RLHF/RLVR 场景的吞吐与稳定性问题。
+
+#### 32. [Tandem: A Unified-Memory Dual-Engine Inference System for MiniMax-H3-Image on AMD Ryzen AI MAX+ 395](https://arxiv.org/abs/2612.46549) （Tandem：面向 AMD Ryzen AI MAX+ 395 的统一内存双引擎推理系统）
+- **来源**: arXiv | **方向**: 异构硬件与端侧推理 | **评分**: 6.98
+- **内容介绍**: Tandem 针对 AMD Ryzen AI MAX+ 395 的统一内存架构，为 MiniMax-H3-Image 扩散 Transformer 从零构建双引擎推理系统。它协同设计 256 字节对齐的 safetensors 打包与 mmap/hipHostRegister 映射、iGPU 上的 INT8 GEMM 与原始 WMMA bf16 注意力、NPU 上的常驻/流式 B INT8 GEMM 并输出 int32 累加器，以及 N 切分双引擎调度器与共享 XRT userptr 输出缓冲，使双引擎与仅 iGPU 输出逐位一致。在 2048² 分辨率 6 步生成下，冷启动墙钟时间从 135.53 秒降至 30.28 秒（4.48 倍），去噪从 35.83 秒降至 26.76 秒（1.34 倍），VAE 从 3.67 秒降至 1.60 秒（2.29 倍）。
+
+#### 33. [CASS: Critical-Path-Aware Scheduling for Self-Speculative Decoding in Looped Language Models](https://arxiv.org/abs/2612.46493) （CASS：面向循环语言模型自投机解码的关键路径感知调度）
+- **来源**: arXiv | **方向**: 投机采样与解码加速 | **评分**: 6.98
+- **内容介绍**: 针对循环语言模型（Looped LM）自投机解码中候选分支膨胀导致计算浪费与延迟增加的问题，CASS 提出在线调度框架：跨调用通过可逆子树暂停保留隐藏状态与 KV 缓存，将后缀检索推迟到下一次可执行主链；单次调用内将候选与因果前置祖先捆绑，以边际 GPU 延迟为代价最大化一步关键路径代理收益。在因果闭包下该收益精确简化为节点可加终端概率质量，从而支持基于 Pre/Core/Coda CUDA Graph 剖析成本的快速联合批选择。在 RTX 4090 上对两个循环模型家族的五个检查点实现 2.64x–6.48x 加速，较最快竞争方法提升 4.8%–18.1%。
+
+#### 34. [Same Text, Different Cache: Characterizing KV Cache Interventions in LLM Agents](https://arxiv.org/abs/2612.44916) （相同文本，不同缓存：LLM Agent 中 KV Cache 干预的特征刻画）
+- **来源**: arXiv | **方向**: KV Cache 与长上下文优化 | **评分**: 6.98
+- **内容介绍**: 针对 LLM Agent 上下文随工具响应不断膨胀、KV Cache 占用 GPU 显存的问题，本文提出一种重放单次 LLM 调用并改变缓存内容的方法，量化移除已执行工具响应后对 Agent 下一步动作的影响。在三个开源模型、编码与搜索基准上，移除高达 81.4% 的上下文仅使动作变化比移除全部历史消息少 83.7%；缓存被驱逐后仅从剩余上下文重算，首 token 延迟比全量重算快 12.7 倍，且动作变化少 84.9%。该工作为 Agent 场景下安全释放 GPU 显存、保留 Agent 自身消息并局部重算缓存提供了可复用的协议与实证依据。
+
+#### 35. [When Faster Tokens Slow Down Reasoning: Exact-Decode Early Stopping Beyond Per-Token Approximation](https://arxiv.org/abs/2612.46492) （当更快的 Token 拖慢推理：超越逐 Token 近似的精确解码早停）
 - **来源**: arXiv | **方向**: 推理引擎与集群调度 | **评分**: 6.98
-- **内容介绍**: 离线 LLM 批量任务（合成数据生成、评估、蒸馏）一次性提交所有请求且只关心吞吐，但 vLLM 等引擎沿用在线服务的 FCFS 准入、延迟调优参数和 KV 溢出后才抢占，导致稀疏纯解码步算术强度极低，且反应式抢占浪费高达 20.8% 的已调度工作用于重计算被驱逐 KV。FloodGate 利用全工作负载先验知识：闭式规则设定批大小（距最优约 1%），优先准入长解码请求使每步混合 prefill 与 decode，并增加准入门 E 在缓存溢出前限制已准入请求的 KV 占用。在 ShareGPT + Llama-3.1-8B + A100 上端到端快 17.8%，KV 重计算减少 83%。
+- **内容介绍**: 论文指出稀疏注意力、量化等逐 token 近似推理虽加速单步解码，却常使推理模型生成更长的思维链，导致总步数几何级增长，抵消甚至逆转加速效果。作者证明步级误差与链长、准确率间的精确关系，并提出 ContraStop：保持中间推理精确，仅决定何时停止，并将释放的 KV 内存用于更大批次。通过测试停止决策在替换竞争答案时是否稳健，并在五个基准、四个模型上验证，ContraStop 大幅减少 token 与截断，同时保持准确率，实现多倍加速。
 
-#### 21. [The Convexity Law of Prefix Caching: The Price of Prefix-Closure, Throughput-Tail-Latency Tradeoffs, and Competitive Eviction](https://arxiv.org/abs/2612.43476) （前缀缓存的凸性定律：前缀闭包代价、吞吐-尾延迟权衡与竞争性驱逐）
-- **来源**: arXiv | **方向**: KV Cache 与长上下文优化 | **评分**: 6.98
-- **内容介绍**: 本文针对 LLM 前缀缓存中缺失后缀重计算代价随深度递增的凸性，形式化定义了前缀闭包代价，并证明即使离线最优 oracle 也无法避免 Theta(1+rho(L)) 的最坏情况惩罚。进一步提出凹尾守恒定律，揭示均匀尾驱逐在最小化最大首次返回代价与最大化总计算量之间的权衡，并给出 Radix-LRU 等策略的竞争比下界及自适应 Prefix-Landlord 算法的竞争性保证。该工作为前缀缓存驱逐策略设计提供了严格理论指导。
+#### 36. [Moodist: GPU Collectives as CPU-Driven Compiled Plans](https://arxiv.org/abs/2612.45769) （Moodist：以 CPU 驱动编译计划实现的 GPU 集合通信库）
+- **来源**: arXiv | **方向**: MoE 与分布式并行通信 | **评分**: 6.98
+- **内容介绍**: Moodist 是面向 NVIDIA GPU 的高性能集合通信库，旨在降低大规模预训练与强化学习中的通信开销。它采用零拷贝、CPU 驱动的编排，rail 对齐的分层集合通信，编译计划与即时内核生成，以及基于协程的轻量运行时。在 GB300 上，Moodist 相比 NCCL 最快模式取得 1.44–1.98 倍几何平均加速，最高 4.98 倍；传输 671B 参数模型仅需 0.5 秒，比 PyTorch DTensor 快 32 倍。该库已开源。
 
-#### 22. [Retrieval Layers: Fast End-to-End Retrieval with Sparse Attention](https://arxiv.org/abs/2612.44477) （检索层：基于稀疏注意力的快速端到端检索）
-- **来源**: arXiv | **方向**: KV Cache 与长上下文优化 | **评分**: 6.98
-- **内容介绍**: 针对标准 RAG 需预填充大量检索文本、增加上下文长度并拖慢生成的问题，Retrieval Layers 提出可端到端学习的稀疏交叉注意力层，在潜空间直接查找外部文本，而非将检索内容预填充进上下文。该层可低成本后训练集成到现有模型。作者将其插入 Qwen3-4B 并经 SFT/RL 微调得到 ReLay-LM，在多跳 QA 基准上准确率高于原始模型和后训练 RAG，同时将每查询首 token 时间降低 3 倍以上，并在长对话回忆上表现强劲。
-
-#### 23. [[ggml-org/llama.cpp Release] b13789](https://github.com/ggml-org/llama.cpp/releases/tag/b13789) （llama.cpp 修复 K-shift 时重复应用 RoPE 幅度因子的问题）
-- **来源**: GitHub llama.cpp | **方向**: KV Cache 与长上下文优化 | **评分**: 6.92
-- **内容介绍**: llama.cpp 修复了 K-shift 操作中重复应用 RoPE 幅度因子的问题。缓存的 K 已携带首次 RoPE 的 attn_factor 和 YaRN mscale，但 build_rope_shift 再次传入相同因子，导致每次移位都额外缩放保留的键（N 次移位后变为 mscale^(N+1)）。修复后传入使移位成为纯旋转的因子。--kv-shift 测试在 YaRN 下运行，未修复时 242/246 用例失败。该修复保证了长上下文 KV 移位时的数值正确性。
-
-#### 24. [FastLoop: Accelerating Inference of Looped Language Models](https://arxiv.org/abs/2612.43564) （FastLoop：加速循环语言模型推理）
+#### 37. [Cast: Locality-Aware Co-location for Efficient Multi-Agent LLM Serving](https://arxiv.org/abs/2612.46239) （Cast：面向多智能体 LLM 服务的高效局部性感知共置）
 - **来源**: arXiv | **方向**: 推理引擎与集群调度 | **评分**: 6.9
-- **内容介绍**: FastLoop 是面向循环语言模型的免训练推理库，提供 CUDA 引擎及 llama.cpp/MLX 移植。它并行执行连续 token 的循环、仅为近期 token 保留每循环缓存、并用单循环预填充提示。并行解码器在精确算术下可证明与顺序解码输出一致（贪心与 top-p 均适用），两项缓存捷径为近似但经下游任务验证。在 Dory1.0-4B 上，四循环解码速度提升超 2 倍且内存接近单循环，推理、指令跟随、长上下文与 Agent 基准无显著精度损失。
+- **内容介绍**: 多智能体系统反复调用可识别 agent 并伴随上下文增长，带来大量前缀 KV 复用机会，但缓存命中取决于哪些 agent 共享服务实例：KV 流量决定前缀存活，未命中前缀引入的 prefill 会拖慢共置解码；在 MoE 模型上分组还决定专家权重共享。Cast 用成本模型联合预测前缀保留率、未命中 prefill 需求与共享步时间，从可复用 agent profile 决定共置分组，并在运行时随负载变化自适应调整放置同时保留可复用 KV。在四个多智能体工作流上，平均调用延迟最高降低 44%，平均作业完成时间最高降低 42%。
 
-#### 25. [Profiling Batch-1 Serving for a Frozen 552B Sparse MoE: Bandwidth Walls, Limits of Linear Reconstruction, and Geometry-Aware Approximations](https://arxiv.org/abs/2612.38926) （冻结 552B 稀疏 MoE 的 Batch-1 服务剖析：带宽墙、线性重建极限与几何感知近似）
-- **来源**: arXiv | **方向**: MoE 与分布式并行通信 | **评分**: 6.9
-- **内容介绍**: 该工作剖析冻结 552B 稀疏 MoE 在冷提示、慢尾吞吐约束（一秒提交窗口 p05）下的 batch-1 单会话服务。在双路 DDR4 主机（448 GiB RAM）、两块 Tesla P40 与 1 GbE 外部表服务器上，预注册证伪实验给出三点发现：批量 TCP 将外部表取数延迟从 129.7 降至 0.685 ms/token，p05 解码从 3.95 提升至 11.49 tok/s 且零比特差异；即使 100% oracle 接受，宽度 8 验证的插值内部时钟 p05 仅达 16.49 tok/s（日语）与 16.04 tok/s（代码），平均轮次读取 7.225 与 13.275 GB，128 token 追赶预填充需 10.07–10.29 秒，epoch 成员关系使索引器加速 14.5–16.3 倍，而 BF16 门融合增加 GPU 等待；零读取岭回归未通过预注册门槛（第 20、32 层残差比 0.8869–0.9662），独立剪枝因果电路落后于更强等读取基线；压缩状态恢复达代码 KL 0.0486（125/128 top-1），LogSumExp 梯度面将第 20 层全身体时间降低 15.1–28.5% 但未通过严格输出一致性（492/512 固定位置 top-1、141/256 自由生成匹配）。
+#### 38. [Full-Duplex Tool Calling with MiniCPM-o 5.5 on vLLM-Omni Dec 29, 2026 · 12 min read Follow a tool call across three input units in MiniCPM-o 5.5, from partial arguments to client execution and a spoken reply in one vLLM-Omni Realtime session.](https://blog.vllm.ai/blog/2026-12-29-minicpm-o-5-5) （vLLM-Omni 上 MiniCPM-o 5.5 的全双工工具调用）
+- **来源**: vLLM Official Blog | **方向**: 推理系统综合架构 | **评分**: 6.87
+- **内容介绍**: 演示在 vLLM-Omni 的 Realtime 会话中，MiniCPM-o 5.5 如何跨三个输入单元完成一次全双工工具调用：从流式部分参数生成、客户端执行到语音回复，全程在同一会话内衔接。文章聚焦实时多模态推理中工具调用与流式输入/输出的协同编排，展示推理引擎对全双工交互协议的支持方式，对实时语音 Agent 的系统设计有参考意义。
 
-#### 26. [Shallow-Recompute, Deep-Offload: The Telescoping Value Law and Contiguous Split Architecture for Multi-Tier LLM Prefix Caching](https://arxiv.org/abs/2612.43473) （浅层重算、深层卸载：多层 LLM 前缀缓存的可伸缩价值定律与连续分割架构）
+#### 39. [CapsuleGQA: Group-Adaptive Attention Decoding on Multi-HBM Arm SME Servers](https://arxiv.org/abs/2612.46264) （CapsuleGQA：多 HBM Arm SME 服务器上的组自适应注意力解码）
+- **来源**: arXiv | **方向**: 高性能算子与图编译 | **评分**: 6.83
+- **内容介绍**: 针对 Arm SME 多 HBM 域服务器上 GQA 解码的带宽与矩阵计算瓶颈，CapsuleGQA 协同设计组自适应核内计算与多域分层调度。它将连续 K/V 打包为匹配外积运算的 KV 胶囊，按查询组宽度自适应调整 tile 布局与在线 softmax，减少冗余外积与转置；在胶囊粒度上，分层调度器协调域间数据放置与域内任务分配，保持本地 HBM 访问与多核负载均衡。在 592 核、16 个 HBM 域的 Arm SME 服务器上取得显著解码加速，解决了窄查询组下 SME tile 闲置与变长请求跨域负载不均问题。
+
+#### 40. [FLASHLight: Preserving Accepted Prefixes in Low-Bit Speculative Decoding](https://arxiv.org/abs/2612.46042) （FLASHLight：低比特投机解码中保留已接受前缀）
+- **来源**: arXiv | **方向**: 投机采样与解码加速 | **评分**: 6.83
+- **内容介绍**: 目标模型量化加速验证后，草稿执行成本愈发关键，但 W4A4 草稿会因量化诱导的后缀衰减降低验证器一致性。FLASHLight 将 W4A4 草稿量化重新定义为面向已部署验证器选择低比特表示，而非仅重建高精度草稿：冻结目标与草稿权重后校准量化敏感接口，再以验证器引导和前缀耦合重叠目标选择独立草稿基以保留已接受前缀。在 DFlash 与 DSpark 六个数据集上达到 16-bit 草稿贪心接受长度的 99.0%–100.2%，平均接受长度较 Aligned PTQ 提升 16.1%–23.8%，RTX 4090 单卡 batch=1 端到端吞吐提升 36.2%–36.7%。
+
+#### 41. [Retrieval Layers: Fast End-to-End Retrieval with Sparse Attention](https://arxiv.org/abs/2612.44477) （Retrieval Layers：基于稀疏注意力的快速端到端检索）
 - **来源**: arXiv | **方向**: KV Cache 与长上下文优化 | **评分**: 6.83
-- **内容介绍**: 针对多层 KV 缓存（HBM、DRAM/RDMA、NVMe SSD）中统一卸载策略对浅层与深层块一视同仁的问题，论文在深度线性 prefill 成本模型下证明盲目 Tier-2 卸载的负效用和单层 Landlord 的过度保护。提出精确 K 层可伸缩价值分解，建立倒置层特化，并设计 Contiguous Depth-Split：HBM 保持 100% 原生前缀闭包，Tier-2 并行服务单一连续深层段，GPU 浅层重算，无需自定义注意力内核。证明离线等价性、离散极小极大重叠支配及 K 层需求分页界。
+- **内容介绍**: 针对标准 RAG 作为事后脚手架、查找不可训练且预填充大量文本拖慢生成的问题，Retrieval Layers 提出可端到端学习的稀疏交叉注意力层，在潜空间直接查找外部文本而非将其预填充进上下文，仅需少量后训练即可集成到现有模型。在 Qwen3-4B 上微调得到 ReLay-LM，多跳 QA 基准上精度高于原始与后训练 RAG，同时首 token 时间降低 3 倍以上，并在长对话回忆上表现良好。
 
-#### 27. [FreeInference: Serving Agents, with Agents, for Free](https://arxiv.org/abs/2612.43282) （FreeInference：用 Agent 服务 Agent 的免费推理平台）
-- **来源**: arXiv | **方向**: 推理引擎与集群调度 | **评分**: 6.83
-- **内容介绍**: FreeInference 是一个免费公共推理服务，已处理超 1900 万请求和约 2 万亿 token，仅由三名兼职维护者运营。其核心 HybridInference 网关结合本地推理引擎与弹性外部算力，并采用简化系统设计与 AI 辅助开发运维。生产测量揭示 Agent 负载特征：编码请求中位未缓存输入量与 API 请求相当，但预填充突发常短于引擎初始化时间。该工作开源了服务软件与匿名生产负载，为推理系统研究提供可观测平台。
-
-#### 28. [WIDE: In-Cache Decompression for High-Bandwidth Weight Delivery in LLM Decoding](https://arxiv.org/abs/2612.43237) （WIDE：面向 LLM 解码高带宽权重交付的缓存内解压缩）
+#### 42. [VigenFlow: A Full-Stack DiT Framework for Ryzen AI NPUs](https://arxiv.org/abs/2612.45582) （VigenFlow：面向 Ryzen AI NPU 的全栈 DiT 框架）
 - **来源**: arXiv | **方向**: 异构硬件与端侧推理 | **评分**: 6.83
-- **内容介绍**: 权重压缩减少 DRAM 流量，但可能将带宽瓶颈转移到矩阵引擎。针对 AQLM 双码本配置（128 位索引展开为 1,024 位 FP16 权重），WIDE 提出分布式权重交付引擎：四组末级缓存 bank 使用位并行数字存内计算（DCIM）为独立矩阵加速器重建权重，每条 lane 在 SRAM 感测接口开始两个码字相加并本地传播进位；离线编译器配对输出行，使 bank 经固定路径供给两个输出列，仅需重排完成输出。在行为级 SRAM 接口下，三级 RTL 每周期维持 64 个 FP16 权重，是单列 Vortex 查找优先路径的两倍。在五种提示长度、batch 8–16 的周期模拟中优于 Vortex 自动调度（batch 1–7 落后）；batch 16、1,024 提示 token 且 MAC 数相同时，Llama 2 7B 与 Mistral 7B 建模解码加速分别为 1.70 倍和 1.80 倍，Llama 2 每步能耗降低 14.04%。
+- **内容介绍**: VigenFlow 是面向 AMD Ryzen AI NPU 加速扩散 Transformer 的全栈数据流框架，结合 ChunkAttn（跨计算块多播 KV 并保持在线 softmax 局部状态）、ATB-PR GEMM 核（权重块片上复用）、FlowCNN（片上卷积输入与逐元素融合）及数据流-运行时协同设计。在 1024x1024 四步生成下，FLUX.2-klein-4B 端到端加速 1.47x（6.84s），FLUX.1-schnell 加速 1.25x（18.2s），相对集成 GPU 加速 3.93-5.39x，能效提升 3.12-4.17x。
 
-#### 29. [[ggml-org/llama.cpp Release] b13774](https://github.com/ggml-org/llama.cpp/releases/tag/b13774) （llama.cpp 为 Hexagon 后端二进制算子增加置换 src0/dst 支持）
-- **来源**: GitHub llama.cpp | **方向**: 异构硬件与端侧推理 | **评分**: 6.77
-- **内容介绍**: llama.cpp 为 Hexagon 后端二进制算子增加了对置换 src0/dst 的支持，同时 OpenCL 对非连续 src0 使用通用内核，测试中派生原地操作并增加更多置换用例。此外修复了 hex-kparams 中二进制算子求解器的 dim2 连续性检查，并在算子融合中拒绝置换和不匹配布局的张量。该改进提升了 Hexagon NPU 上非连续张量运算的正确性与覆盖范围，对端侧推理的算子完备性有积极意义。
+#### 43. [Aevum: Accurate and Scalable Verification of LLM Inference via Deterministic Replay](https://arxiv.org/abs/2612.45611) （Aevum：通过确定性重放实现 LLM 推理的准确可扩展验证）
+- **来源**: arXiv | **方向**: 推理系统综合架构 | **评分**: 6.76
+- **内容介绍**: 针对云平台可能偏离客户端指定设置执行推理的问题，Aevum 提出基于确定性重放的验证框架：用单次预填充替代逐 token 重执行，并选择性重放计算区域；共享运行时协调验证策略与资源需求，通过共享证据收集和异步状态传输保持静态 CUDA Graph 执行。评估显示其验证吞吐较现有方法提升约 10 倍，同时保持在线服务低开销。
 
-#### 30. [Revisiting Execution and Persistence Granularity for Hybrid LLM Prefill](https://arxiv.org/abs/2612.44169) （重新审视混合 LLM Prefill 的执行与持久化粒度）
-- **来源**: arXiv | **方向**: 推理引擎与集群调度 | **评分**: 6.76
-- **内容介绍**: 针对 PCIe-only GPU 集群上混合模型（含循环状态与稀疏注意力）的 prefill 优化，现有动态分块方法基于稠密自注意力成本建模，且将执行分块与循环状态检查点耦合，导致状态缓存压力增大、可复用前缀被驱逐。论文提出双时间尺度调度器，解耦执行粒度与状态持久化粒度：快速负载感知控制器选择执行分块，慢速检查点步长控制器管理循环状态持久化。在 SGLang 中于 8-GPU PCIe 集群上服务稠密模型 Qwen2.5-14B 和 MoE 模型 GLM-5.3-Flash 进行验证。
+#### 44. [SLIM-Q: Empirical Analysis of Tied-Embedding Compression, Vocabulary Pruning, and Asymmetric Quantization for Edge SLMs](https://arxiv.org/abs/2612.46551) （SLIM-Q：端侧小模型绑定嵌入压缩、词表剪枝与非对称量化的实证分析）
+- **来源**: arXiv | **方向**: 低比特量化与精度优化 | **评分**: 6.76
+- **内容介绍**: 针对 0.8B-8B 小模型在移动端受 LPDDR5 带宽、内存与内核覆盖限制的问题，SLIM-Q 审计 llama.cpp 发现 ARM64 CPU_REPACK 仅加速 4-bit 格式而 Q2_K/TQ2_0 缺失重排内核，造成解码与预填充性能分裂。方法组合绑定嵌入压缩（Q6_K→Q4_K）、脚本域零反量化 BPE 闭包剪枝与角色非对称量化（注意力/边界层保 Q4，内部 DeltaNet 或 MoE 专家降 Q2_K）。Qwen3.5-2B 体积降 16.4% 至 1020.7MiB 且保持 83.0% 精度，x86 解码 +18.5%；SLIM-Q-24R 降 32.9% 至 820MiB，Pixel 7 Pro 解码 +30.6%，并给出 NEON q2_K_8x8 内核将预填充从 59.2 提至 70.66 t/s。
 
-#### 31. [SMCCL: Multi-Rank NCCL on a Single GPU](https://arxiv.org/abs/2612.43155) （SMCCL：单 GPU 上的多 Rank NCCL）
-- **来源**: arXiv | **方向**: MoE 与分布式并行通信 | **评分**: 6.76
-- **内容介绍**: SMCCL 在单 GPU 上原样运行 NCCL 的算法、原语与协议，解决分布式 GPU 代码测试需多卡的问题。每个 rank 分配一组 SM，主机 shim 替换 NCCL 初始化、拓扑、传输与启动代码，rank 间连接器为 GPU 全局内存缓冲区。支持三种模式：所有 rank 一个协作内核、每 rank 一个 green context、每 rank 一进程配合 CUDA MPS；实现 ncclCommSplit 与 group 调用，NCCL API 层可原样运行应用代码与 nccl-tests。因设备代码与 NCCL 相同，归约顺序一致。用 1,142 个集合测试用例、全部 12 种数据类型与 5 种归约算子验证；单 B200 8 通道下带宽接近双 B200 NCCL 的百分之几以内，每 rank 一进程时 8 字节 all-reduce 为 7.8 微秒（NCCL 为 13.2 微秒）。案例研究在单 GPU 上以 16 rank、2 节点训练 GPT 模型。
-
-#### 32. [Thrashing in the KV Cache: Load Control for Multi-Agent LLM Serving](https://arxiv.org/abs/2612.45137) （KV Cache 抖动：多 Agent LLM 服务的负载控制）
-- **来源**: arXiv | **方向**: 推理引擎与集群调度 | **评分**: 6.68
-- **内容介绍**: 针对多 Agent 任务中 KV Cache 压力导致的抖动问题，本文比较了在未修改 vLLM 上的四种调控手段，包括按调用优先级重排和准入控制。关键洞察在于任务等待位置的影响：进行中的任务持有 KV Cache 且最终调用需要更多，而客户端等待的任务不占缓存。提出 Cardea，根据 KV Cache 大小和每个任务的 KV 占用上限来限制进行中的任务数。该工作为多 Agent 负载下的 KV Cache 管理提供了系统性的负载控制方案，有助于减少抢占与重计算。
-
-#### 33. [QUESO: Storage-Assisted Quantization Error Compensation for On-Device LLM Inference](https://arxiv.org/abs/2612.44512) （QUESO：面向端侧 LLM 推理的存储辅助量化误差补偿）
+#### 45. [TetraBack: Identifying and Correcting Optimization Bias in Microscaled 4-bit Training](https://arxiv.org/abs/2612.45839) （TetraBack：识别并校正微缩放 4-bit 训练中的优化偏差）
 - **来源**: arXiv | **方向**: 低比特量化与精度优化 | **评分**: 6.68
-- **内容介绍**: 端侧 LLM 推理受限于统一内存容量与带宽，低比特量化精度损失大，而现有残差补偿方法需常驻内存或从主机内存读取，不适合边缘设备。QUESO 首次利用存储设备补偿量化误差：将残差存入存储层，并在多 token 处理（如投机解码、扩散 LLM）使解码不再完全受内存带宽限制时，利用空闲时间预取残差。系统集成低精度残差量化、自适应精度选择和优化 GPU GEMM 内核。在投机解码下平均仅增加约 5% 吞吐开销，在块扩散下几乎无开销，显著恢复低比特量化精度。
+- **内容介绍**: TetraBack 揭示微缩放 4-bit 权重与激活量化（W4A4）精度下降的部分根源并非低比特表示本身，而是反向传播中激活量化的优化偏差。标准 MXFP4 QAT 中，激活幅度与 Pre-FFN RMSNorm 权重持续增长，损害优化；这源于传统直通估计器（STE）忽略了每组缩放因子的梯度贡献，使到达前序 RMSNorm 的梯度有偏。TetraBack 在不修改前向计算的前提下恢复该缺失梯度项，抑制激活幅度与 RMSNorm 权重的异常增长。在 3B–94B MoE 模型上一致提升性能，并将激活量化导致的损失差距最多缩小 41%。
 
-#### 34. [Plait: Keeping LLM Inference Alive Across Accelerator Vendors and Pipeline Layouts](https://arxiv.org/abs/2612.43396) （Plait：跨加速器厂商与流水线布局保持 LLM 推理存活）
+#### 46. [QUESO: Storage-Assisted Quantization Error Compensation for On-Device LLM Inference](https://arxiv.org/abs/2612.44512) （QUESO：面向端侧 LLM 推理的存储辅助量化误差补偿）
+- **来源**: arXiv | **方向**: 低比特量化与精度优化 | **评分**: 6.68
+- **内容介绍**: 针对端侧设备统一内存稀缺、低比特量化精度损失大的问题，QUESO 首次利用存储设备存放量化残差，并在投机解码或扩散 LLM 等多 token 处理产生的内存带宽空闲期预取残差。系统集成低精度残差量化、自适应精度选择和优化 GPU GEMM 内核。在投机解码下平均仅增加约 5% 吞吐开销，块扩散下几乎无开销，即可恢复大部分低比特量化精度损失。
+
+#### 47. [ARISE: AI-RAN Infrastructure Sharing and Elastic Orchestration](https://arxiv.org/abs/2612.47152) （ARISE：AI-RAN 基础设施共享与弹性编排）
 - **来源**: arXiv | **方向**: 推理引擎与集群调度 | **评分**: 6.68
-- **内容介绍**: Plait 探索当工作节点故障且备用加速器来自不同厂商时，同一请求能否继续生成。它把输入阶段的远程检查点与采样阶段的本地撤销镜像配对，均指向最后发布给调度器的 token，使替换节点可按层恢复注意力与循环状态，即使流水线边界移动。在双机 BF16 Qwen3.5-35B-A3B 流水线上，于第 12 个 token 后杀死 RTX 3090 工作节点，由 T-Head 真武 810E 接管其 8 层；另一次运行还从存活加速器接管 4 层，切分从 8/32 变为 12/28，原请求均以单 token 步恢复。原切分下三次受保护运行与无中断生成的 28 个 token ID 完全一致；从 kill 信号到下一 token 的中位时间为 4.71 s（状态传输）对比 33.26 s（重启），但正常解码时每 token 间隔中位数从 96 ms 升至 396 ms。
+- **内容介绍**: 面向 AI-RAN 场景下 RAN 与 AI 工作负载共享 GPU 基础设施的需求，ARISE 提出覆盖编排、基础设施共享与资源分配三层的全栈资源管理框架，支持细粒度、隔离感知的工作负载复用与近最优能效放置算法。在集成私有 5G 测试床的多节点 GPU 集群原型上，其共享机制使共置 LLM 获得 6.3 倍更大的 KV Cache，可支撑 64 个并发推理用户（基线 MIG 共享超过 16 即饱和），上下文窗口扩大 4 倍，同时保障 RAN 可靠性。
 
-#### 35. [Slower Where It Counts: Layer-Selective FlashAttention Under a Fixed Time Budget](https://arxiv.org/abs/2612.44163) （在关键处放慢：固定时间预算下的层选择性 FlashAttention）
-- **来源**: arXiv | **方向**: 高性能算子与图编译 | **评分**: 6.68
-- **内容介绍**: 该工作研究 bfloat16 训练中 FlashAttention 与 PyTorch Math 后端的取舍：FlashAttention 吞吐更高，但 Math 的梯度可能更接近 FP32 参考。作者发现并非所有层都适合 FlashAttention，在 Pythia-410M 上仅最后三层使用 Math 即可在相同时间内优于统一后端；而在 SmolLM2-360M 上同样切换却提高损失。注意力内部局部梯度误差无法预测哪些检查点受益；在 12 个检查点中，softmax 前绝对注意力分数最高的 5 个在 FlashAttention 下损失增幅最大。降低 Pythia-410M 最后三层的这些分数几乎弥合了后端在全模型梯度对齐上的差距。作者用梯度对齐识别层，并设置峰值分数阈值以在新检查点上复用该放置；排除 Phi 家族校准后，单次前向扫描推荐切换 Phi-2 最后三层，在匹配时间下混合运行即使最差也优于任一单一后端，全模型训练与 LoRA 均如此。
+#### 48. [Trading Off Autonomy and Learning with Adaptive LLM Cascades](https://arxiv.org/abs/2612.45373) （自适应 LLM 级联中自主性与学习的权衡）
+- **来源**: arXiv | **方向**: 推理引擎与集群调度 | **评分**: 6.68
+- **内容介绍**: 论文提出在线部署中大小模型级联的自适应系统：路由器根据查询流决定是否调用教师模型，并在调用时持续蒸馏学生模型，形成非平稳系统。将路由建模为上下文赌博机问题，在多种非平稳数据流分布下实验，证明该方法能平衡系统整体性能与小模型自主性（反映计算隐私），显著提升 LLM 服务的帕累托效率，且无需访问教师 logits（适用于 API 模型）。
 
-#### 36. [PCLI: A Progressively Compensated Linear Indexer for Sparse Attention](https://arxiv.org/abs/2612.41318) （PCLI：面向稀疏注意力的渐进补偿线性索引器）
-- **来源**: arXiv | **方向**: KV Cache 与长上下文优化 | **评分**: 6.68
-- **内容介绍**: 针对多头稀疏注意力中线性索引器筛选长前缀时丢弃键导致最终打分器信息损失的问题，PCLI 利用早期候选估计各头激活率，其渐进变体 PCLI† 按对成对分数差异的估计贡献顺序恢复非线性项，并延迟部分项至候选池收缩后，使更多键获得完整分数。在 GLM-5.3 固定轨迹 prefill 回放中，将相同头分两轮且索引工作量相等，156 个输入上注意力输出相对误差全部降低，prompt 平均误差降 8.57%，agent 历史降 7.49%；在 DeepSeek-V3.2 的 LongBench v2 上，初始扫描是漏键主因，将首轮池从 24,576 扩至 32,768 键可在更少索引乘积下获得更低误差。
+#### 49. [OmniRUA: A Unified Model for Real-Time and Full-Duplex Robot-Use Agents](https://arxiv.org/abs/2612.45239) （OmniRUA：面向实时全双工机器人代理的统一模型）
+- **来源**: arXiv | **方向**: 推理系统综合架构 | **评分**: 6.68
+- **内容介绍**: OmniRUA 针对多模态机器人代理中半双工等待、KV Cache 线性增长与早退导致缓存不完整等推理瓶颈，提出统一混合视觉语言模型。其核心包括词汇锚定语音桥接与 token 门控适配器、中深度早退配合异步 KV 回填，以及 O(1) 分层内存与中断回滚机制。在 12 项双语音频测试中，27B 模型在 10dB 噪声英语指令上比外部 ASR 流水线高 13.7–27.5 分；异步回填使 B200 上 8K token 前台预填充加速 3.8–5.8 倍；单张 RTX 5090 上 9B 模型以 27–35Hz 监控，57–85ms 内发出停止指令，六项桌面任务成功率达 86.7%–100%。
 
-#### 37. [LLaDA3.0-Live: Listening, Speaking, and Delegating in Real-Time Full Duplex](https://arxiv.org/abs/2612.44721) （LLaDA3.0-Live：实时全双工语音对话模型）
-- **来源**: HF Papers ↑33 / arXiv | **方向**: 推理系统综合架构 | **评分**: 6.61
-- **内容介绍**: LLaDA3.0-Live 是一个开源全双工语音到语音模型，集成流式音频编码器、7.9B MoE 语言主干（激活 1.3B）和流式音频解码器。为降低延迟，Thinker 在共享主干上联合优化自回归与块扩散目标以实现自投机解码，Talker 首帧延迟约 10ms。模型在对话动态基准上得分 94.3，中断与恢复延迟分别为 600ms 和 990ms。该工作主要聚焦于语音交互模型架构与解码策略，而非通用推理基础设施。
+#### 50. [BRACE-KV: Risk-Controlled Budget Selection for KV-Cache Compression](https://arxiv.org/abs/2612.45573) （BRACE-KV：风险可控的 KV-Cache 压缩预算选择框架）
+- **来源**: arXiv | **方向**: KV Cache 与长上下文优化 | **评分**: 6.53
+- **内容介绍**: BRACE-KV 解决长上下文推理中 KV-Cache 压缩固定预算导致的过分配浪费或欠分配性能退化问题。它定义“稳定预算需求”为：从该预算起所有更高测试预算的任务分数均保持在 FullKV 分数的预设容差内。作者证明欠分配可由每个请求的单一临界分数刻画，从而在留出数据上校准决策阈值，并以高概率保证未来欠分配风险不超过用户指定目标。在 LongBench 四个 8B 模型-后端设置上，临界分数校准策略的平均选中预算最低，为 FullKV 的 38.86%；同等风险限制下校准固定策略需 2.32 倍预算。
 
-#### 38. [coManager: Coordinating Heterogeneous Workloads through SLO-Driven GPU API Gating](https://arxiv.org/abs/2612.44240) （coManager：通过 SLO 驱动的 GPU API 门控协调异构工作负载）
-- **来源**: arXiv | **方向**: 推理引擎与集群调度 | **评分**: 6.61
-- **内容介绍**: 针对边缘服务器与工作站 GPU 需并发执行 AI 推理、图形渲染、图像生成等异构负载，而现有软件栈假设独占访问导致严重资源争用的问题，coManager 提出通过用户态 GPU API 门控实现 SLO 驱动调度的 GPU 资源管理器。它利用应用级 SLO 反馈协调并发工作负载的 GPU 提交，无需合并到单一运行时或修改 GPU 驱动：当前台延迟余量充足时保持并发共享，余量低于安全边际时临时限制竞争提交，并随争用变化自适应共享，同时利用空闲期执行后台工作。
+#### 51. [QRPE: Taming Quantization Errors via Quantization-guided Relative Prompt Evolution](https://arxiv.org/abs/2612.44586) （QRPE：以量化引导的相对提示演化驯服量化误差）
+- **来源**: arXiv | **方向**: 低比特量化与精度优化 | **评分**: 6.53
+- **内容介绍**: 针对 PTQ 中激活离群值导致精度下降、静态校准集难以覆盖量化敏感特征的问题，QRPE 提出免训练框架，利用量化反馈合成校准数据：生成一组候选输出，以量化损失作为奖励信号评估其量化鲁棒性，并通过自然语言反馈演化生成提示以偏向“量化友好”模式，无需真实标签。在四个模型家族上，Qwen3-8B 的 INT4 量化在五个常识推理与科学知识基准上平均精度较 GPTQ 提升 1.19 点、较 FAQ 提升 0.62 点，并验证了跨量化器泛化性与奖励信号的有效性。
 
-#### 39. [[ggml-org/llama.cpp Release] b13792](https://github.com/ggml-org/llama.cpp/releases/tag/b13792) （llama.cpp 修复 Intel GPU 上 OpenCL Flash Attention 在上下文≥2048 时的错误）
-- **来源**: GitHub llama.cpp | **方向**: 高性能算子与图编译 | **评分**: 6.55
-- **内容介绍**: llama.cpp 提交修复了 Intel GPU 上 OpenCL 后端 Flash Attention 在上下文长度达到 2048 或以上时出现的错误。该问题影响长上下文推理的正确性，修复后确保了 OpenCL 路径在长序列下的稳定运行。虽然改动范围较小，但对使用 Intel GPU 进行长上下文推理的用户具有实际意义，属于特定硬件后端的算子正确性修复。
+#### 52. [Model-Specific Selection of Key and Value Codebooks for 2-Bit KV-Cache Quantization](https://arxiv.org/abs/2612.45999) （面向 2-bit KV-Cache 量化的模型特定键值码本选择）
+- **来源**: arXiv | **方向**: 低比特量化与精度优化 | **评分**: 6.53
+- **内容介绍**: 针对 2-bit KV Cache 量化中统一码本忽略模型与键值差异的问题，该工作提出离线流程：从包含硬端点与两种软端点码本的小候选集中，通过校准序列上的联合负对数似然为每个模型选择固定的键、值码本对，并在所有层、数据集和残差窗口上保持不变。在三个约 3B 指令微调模型上，所选码本对将几何平均测试困惑度较 KIVI 降低 28.53%，较硬端点量化降低 21.30%，较 S_3/S_3 降低 6.34%。
 
-#### 40. [Vulformer: Memory-Adaptive LLM Inference through Joint Buffer Resizing and CPU-GPU Execution](https://arxiv.org/abs/2612.43328) （Vulformer：通过联合缓冲区调整与 CPU-GPU 执行实现内存自适应 LLM 推理）
-- **来源**: arXiv | **方向**: 异构硬件与端侧推理 | **评分**: 6.53
-- **内容介绍**: 针对商品 GPU 上 LLM 推理中 KV Cache 与计算工作区对显存需求动态变化的问题，现有 VMM 和逐页物理迁移方案受限。Vulformer 提出内存自适应架构，通过物理迁移可变大小连续缓冲区动态调整 KV Cache 与计算工作区，不依赖应用控制 VMM 或分页组织，使执行宽度适应可用内存；通过保护未完成执行权所需内存区域，支持独立推理继续时重配置缓冲区。显存不足时可将单层 KV Cache 降级到主机内存，由 CPU 执行对应注意力计算，并支持跨独立请求的乱序层执行以维持 GPU 利用率。在 Vulkan 推理引擎中实现，跨两家厂商 GPU 验证。
-
-#### 41. [Characterizing and Exploiting Dispatch Regimes in Heterogeneous On-Device LLM Inference](https://arxiv.org/abs/2612.44062) （异构端侧 LLM 推理中的调度机制刻画与利用）
-- **来源**: arXiv | **方向**: 异构硬件与端侧推理 | **评分**: 6.53
-- **内容介绍**: 针对机器人等嵌入式异构平台（Jetson AGX Orin、x86+NPU）上 LLM 请求应分配给哪个处理器的问题，作者刻画了决定执行路径的关键信息，并提出基于离线映射表的 regime-aware 调度器：仅在输出长度可能影响路径时才预测输出长度。实验表明，仅凭能耗-延迟偏好即可在 67% 的案例中确定路径；四个长度组合的 profile 已能排除这些案例，并在 1% 最优误差内保留所有无固定路径的案例。在 trace 评估中，总成本控制在逐请求最优的约 3.6% 以内，优于最佳固定路径的 8.7%。
-
-#### 42. [Trading Off Autonomy and Learning with Adaptive LLM Cascades](https://arxiv.org/abs/2612.45373) （自适应 LLM 级联中自主性与学习的权衡）
+#### 53. [coManager: Coordinating Heterogeneous Workloads through SLO-Driven GPU API Gating](https://arxiv.org/abs/2612.44240) （coManager：通过 SLO 驱动的 GPU API 门控协调异构工作负载）
 - **来源**: arXiv | **方向**: 推理引擎与集群调度 | **评分**: 6.53
-- **内容介绍**: 该工作提出在线部署中的自适应级联系统：大教师模型与小学生在查询流中协作，路由器决定每个查询是否需要教师。每当查询教师时，系统持续更新路由器并从教师蒸馏到学生，形成路由器与学生均不断适应的非平稳系统，在整体性能与小模型自主性（反映计算隐私）之间权衡。作者将路由建模为上下文赌博机问题，并在多种非平稳数据流分布上实验，证明该方法有效，且即使无法访问教师 logits（即 API 模型场景），也能平衡竞争激励，显著推进 LLM 服务的帕累托效率。
+- **内容介绍**: 针对边缘服务器和工作站中 AI 推理、图形渲染、图像生成等异构负载并发导致的资源争用与性能干扰，coManager 提出基于用户空间 GPU API 门控的 SLO 驱动资源管理器。它利用应用级 SLO 反馈协调并发负载的 GPU 提交，无需合并运行时或修改驱动；在前台延迟余量充足时保持共享，余量低于安全边际时临时限制竞争提交，并随争用变化自适应调整，同时利用空闲期执行后台工作。
 
-#### 43. [You Can't Read My Mind: Non-interactive Secure Autoregressive LLM Inference](https://arxiv.org/abs/2612.43682) （You Can't Read My Mind：非交互式安全自回归 LLM 推理）
-- **来源**: arXiv | **方向**: 推理系统综合架构 | **评分**: 6.31
-- **内容介绍**: 针对 FHE 下自回归 LLM 推理中逐 token 生成需做昂贵词表级操作、近似 token 选择引入语义错误的问题，TELEX 提出非交互式框架：服务器在密文上完成推理，轻量客户端模型利用返回的推理潜变量在本地生成答案，从而把依赖词表的操作移出 FHE 求值。固定长度潜空间推理将加密解码从 GSM8K-Aug 平均 26.7 步降至 5 步；并提出布局兼容的 KV 缓存解码算法，高效复用 prefill KV 缓存而无需重打包，显著加速 FHE 解码阶段。
+#### 54. [Thrashing in the KV Cache: Load Control for Multi-Agent LLM Serving](https://arxiv.org/abs/2612.45137) （KV Cache 抖动：多智能体 LLM 服务的负载控制）
+- **来源**: arXiv | **方向**: 推理引擎与集群调度 | **评分**: 6.39
+- **内容介绍**: 该工作研究多智能体任务在 vLLM 服务中的 KV-Cache 压力与抖动问题：规划调用分派并行工作调用，最终调用需等待所有工作调用，KV 不足时 vLLM 抢占并重算缓存，延迟最终调用。作者指出任务等待位置至关重要——在途任务持有 KV 且最终调用还需更多，而客户端等待任务不占 KV。他们在未修改 vLLM 上比较四种旋钮（含逐调用优先级与准入控制），并提出 Cardea：根据 KV 缓存大小与每个任务的 KV 占用上限，限制在途任务数。
 
-#### 44. [QRPE: Taming Quantization Errors via Quantization-guided Relative Prompt Evolution](https://arxiv.org/abs/2612.44586) （QRPE：以量化引导的相对提示进化驯服量化误差）
-- **来源**: arXiv | **方向**: 低比特量化与精度优化 | **评分**: 6.31
-- **内容介绍**: 针对 PTQ 中激活异常值导致精度下降且静态校准数据难以捕捉量化敏感特征的问题，QRPE 提出免训练框架，通过量化损失作为奖励信号，利用自然语言反馈进化生成提示，合成“量化友好”的校准数据。在 Qwen3-8B 上，INT4 量化下平均精度较 GPTQ 提升 1.19 分、较 FAQ 提升 0.62 分，并验证了跨量化器泛化性。该方法为低比特部署提供了一种无需标签的校准数据增强思路。
+#### 55. [[flashinfer-ai/flashinfer Release] Release v0.7.8.post1](https://github.com/flashinfer-ai/flashinfer/releases/tag/v0.7.8.post1) （FlashInfer v0.7.8.post1 发布：修复 FP8 TP 同步的 cuBLASLt 配置标识）
+- **来源**: GitHub flashinfer | **方向**: 高性能算子与图编译 | **评分**: 6.33
+- **内容介绍**: FlashInfer 发布 v0.7.8.post1 补丁版本，核心改动是修复 autotuner 在 FP8 张量并行（TP）同步场景下使用规范化 cuBLASLt 配置标识的问题（backport #10408）。该修复避免不同 rank 因配置标识不一致导致的 FP8 GEMM 选择分歧与同步错误，属于推理算子库在低比特张量并行路径上的稳定性维护，对使用 FlashInfer 做 FP8 推理的部署有直接意义。
 
-#### 45. [mdx-MaaS: A Scalable AI Inference Service on the Academic Cloud mdx](https://arxiv.org/abs/2612.44181) （mdx-MaaS：学术云 mdx 上的可扩展 AI 推理服务）
+#### 56. [PRISM: Precision Recovery through Importance and Sensitivity Mapping in Quantized DINOv3 Vision Models](https://arxiv.org/abs/2612.45643) （PRISM：量化 DINOv3 视觉模型中的重要性敏感度映射精度恢复）
+- **来源**: arXiv | **方向**: 低比特量化与精度优化 | **评分**: 6.24
+- **内容介绍**: PRISM 针对 DINOv3 视觉骨干对称逐通道 INT4 量化导致的 ImageNet 精度下降，系统比较权重、通道、注意力头、块、层等恢复粒度及选择指标。梯度加权在 5% 每权重预算下恢复 FP32-INT4 差距的 88.0–90.6%。在 RTX 5080 Laptop 的 NVFP4 基准中，ViT 5% 与 ConvNeXt 2% 梯度加权通道恢复使两者距稠密 BF16 精度仅 0.14 个百分点；ViT 配置减少 68% 常驻 GPU 显存，CUDA Graph 下 batch-32 吞吐提升 32%，但 batch-1 延迟更高。RTX 3080 上完整 W8A8 精度更高且常驻存储更少。
+
+#### 57. [mdx-MaaS: A Scalable AI Inference Service on the Academic Cloud mdx](https://arxiv.org/abs/2612.44181) （mdx-MaaS：学术云 mdx 上的可扩展 AI 推理服务）
 - **来源**: arXiv | **方向**: 推理系统综合架构 | **评分**: 6.24
-- **内容介绍**: 面向大学与国家计算中心自建 LLM 推理服务的需求，mdx-MaaS 在虚拟化学术 IaaS 云 mdx 上构建开放权重模型即服务平台。系统在 Kubernetes 上运行 vLLM 和 llama.cpp，结合 Knative 缩容到零与 VM 层，提供 OpenAI/Anthropic 兼容 API、批处理层、GakuNin 学术身份登录的聊天界面、按 key 并发限制，并将请求日志与 vLLM OpenTelemetry span 及每 GPU 计数器关联。基于 13 周生产窗口（211 万请求、59 亿 token、32 用户）分析发现：流量以程序化为主（脚本占 70-96%），长请求受解码及 120 秒后排队与冷启动主导，KV 缓存压力与抢占集中在单一高负载模型。
+- **内容介绍**: 介绍日本学术云 mdx 上的模型即服务平台 mdx-MaaS，基于 Kubernetes 运行 vLLM 与 llama.cpp，支持 Knative 缩容至零、OpenAI/Anthropic 兼容 API、批处理层及学术身份联邦登录。13 周生产窗口处理 211 万请求、59 亿 token，发现流量以程序化为主（70-96%），长请求受解码与排队/冷启动主导，KV Cache 压力与抢占集中于单一高负载模型。
 
-#### 46. [Same Text, Different Cache: Characterizing KV Cache Interventions in LLM Agents](https://arxiv.org/abs/2612.44916) （Same Text, Different Cache：LLM Agent 中 KV 缓存干预的刻画）
-- **来源**: arXiv | **方向**: KV Cache 与长上下文优化 | **评分**: 6.24
-- **内容介绍**: LLM Agent 的上下文随每次工具响应增长，服务系统可通过从 KV 缓存中移除已被 agent 处理过的响应来释放内存，但 agent 自身消息的缓存条目仍依赖被移除内容。作者提出重放单次 LLM 调用并改变缓存内容的方法，在三个开源模型与编码/搜索基准上测量 agent 下一步动作的变化：移除最多 81.4% 上下文时，动作改变比移除全部历史消息至少少 83.7%；当缓存后续被驱逐时，仅从剩余上下文重算首 token 比从完整上下文重算快最多 12.7 倍，且动作改变至少少 84.9%。作者将其作为未来 Agent 缓存管理研究的协议提出。
+#### 58. [BaseQuant: High-Fidelity Quantisation for Local LLM Inference](https://arxiv.org/abs/2612.45785) （BaseQuant：面向本地 LLM 推理的高保真量化）
+- **来源**: arXiv | **方向**: 低比特量化与精度优化 | **评分**: 6.24
+- **内容介绍**: 针对本地推理中 4-5 bit 量化模型与全精度偏差在 agentic 多步场景下累积的问题，BaseQuant 为每个张量分配最优格式，结合 K-quants 与 i-quants，用重要性矩阵与 GPTQ 校准舍入，并从部署分布采样校准数据，以最小化与全精度模型的 KL 散度为目标。已发布七个稠密与 MoE 模型的 .base 与 GGUF 版本，在推荐 Medium 尺寸下 KL 散度较参考量化降低 81%（Gemma 4 E4B-it）、69%（Bienenelfe-Mini）与 15%（Qwen 系列），为本地推理提供更高保真度的量化权重。
 
-#### 47. [[ggml-org/llama.cpp Release] b13782](https://github.com/ggml-org/llama.cpp/releases/tag/b13782) （llama.cpp b13782：Metal 后端基于归档扫描日志重建并评分 fa-vec 表）
-- **来源**: GitHub llama.cpp | **方向**: 高性能算子与图编译 | **评分**: 6.03
-- **内容介绍**: llama.cpp 的一次常规发布，主要改动是 Metal 后端根据归档的 sweep 日志重建并重新评分 fa-vec（FlashAttention 向量化）查找表，用于在 Apple Silicon 上为不同头维度/序列长度选择更优的注意力内核配置。属于算子参数表维护与调优数据更新，未引入新的内核算法或系统架构变化，对端侧 Metal 推理性能有边际收益。
+#### 59. [Cetus: Characterizing Energy-Efficient Multi-Tenant MoE Deployment Decisions on Limited Heterogeneous Resources](https://arxiv.org/abs/2612.45601) （Cetus：受限异构资源上节能多租户 MoE 部署决策刻画）
+- **来源**: arXiv | **方向**: 异构硬件与端侧推理 | **评分**: 6.24
+- **内容介绍**: Cetus 针对资源受限异构工作站上的多租户 LLM 服务，系统刻画 MoE 执行策略在 GPU/CPU 间的计算与内存分布，揭示延迟最优配置可能带来更高能耗，且独立优化租户配置会降低系统整体效率。在 580 个部署场景中，Cetus 比较传统放置方法与 LLM 代理在五级系统知识下的表现：GPU 共享在 36% 的功耗最小化多租户场景中至少降低 5% 最优功耗；仅凭硬件与模型规格，代理在 50–63% 的 494 个功耗最小化场景中达到参考最优功耗 5% 以内，优于最佳启发式与精确搜索的 39%；选择性剖析四个配置可进一步提升接近最优的比例。
 
-#### 48. [OmniRUA: A Unified Model for Real-Time and Full-Duplex Robot-Use Agents](https://arxiv.org/abs/2612.45239) （OmniRUA：面向实时全双工机器人使用代理的统一模型）
-- **来源**: arXiv | **方向**: 异构硬件与端侧推理 | **评分**: 5.94
-- **内容介绍**: OmniRUA 面向机器人代理的实时全双工交互，将连续监控、原生语音打断与有界记忆统一到混合视觉语言模型中。它用词表锚定语音桥与 token 门控适配器稳定多模态训练并保留非音频输出，采用中层早退配合异步 KV 回填解决早退跳过上层导致的 KV 不完整，并以 O(1) 分层记忆与打断回滚控制线性增长的 KV 缓存。在 12 项双语音频测试中，27B 模型在 10 dB 噪声英文指令上比外部 ASR 流水线高 13.7~27.5 分；异步回填在 B200 上将 8K token 前台 prefill 加速 3.8~5.8 倍，单卡 RTX 5090 上 9B 模型以 27~35 Hz 监控、57~85 ms 发出停机指令，六项桌面任务成功率达 86.7%~100%。
+#### 60. [[ggml-org/llama.cpp Release] b13810](https://github.com/ggml-org/llama.cpp/releases/tag/b13810) （llama.cpp b13810：mtmd 在 MobileNetV5 中改用直接深度卷积）
+- **来源**: GitHub llama.cpp | **方向**: 异构硬件与端侧推理 | **评分**: 6.18
+- **内容介绍**: llama.cpp 构建 b13810 的主要变更是 mtmd 多模态模块在 MobileNetV5 视觉编码器中改用直接深度卷积（direct depthwise conv）实现，以减少中间张量开销、提升端侧视觉编码效率。发布同时覆盖 Apple Silicon、CUDA、ROCm、Vulkan、OpenVINO、SYCL 及高通 CPU/Adreno/Hexagon 等多后端构建产物，体现端侧多模态推理的持续算子优化与跨平台分发能力。
 
-#### 49. [Weight-Generative Distillation for Efficient Semantic Filtering](https://arxiv.org/abs/2612.43837) （权重生成式蒸馏：面向高效语义过滤）
-- **来源**: arXiv | **方向**: 推理系统综合架构 | **评分**: 5.72
-- **内容介绍**: WGD 针对数据库语义谓词过滤中逐元组调用 LLM 或蒸馏代理模型仍需昂贵推理的问题，训练单个超网络将自然语言谓词直接映射为轻量分类器。查询时超网络一次前向生成低成本分类器，扫描整个集合输出预测，无需标注样本或参数更新。在 80 个谓词、四个语料库（平均 11,772 文档）上，WGD 分类准确率与 Transformer 交叉编码器相当（87.13% vs 87.93%），吞吐量提升数个数量级：RTX A6000 上 117.84M token/s，AMD Ryzen 7 9700X 上 28.90M token/s，分别为交叉编码器的 5,716 倍和 51,384 倍。
+#### 61. [[ggml-org/llama.cpp Release] b13808](https://github.com/ggml-org/llama.cpp/releases/tag/b13808) （llama.cpp b13808：磁盘 prompt cache 文件权限与原子写入加固）
+- **来源**: GitHub llama.cpp | **方向**: KV Cache 与长上下文优化 | **评分**: 6.03
+- **内容介绍**: llama.cpp 构建 b13808 对 server 的磁盘 prompt cache 做安全与可靠性加固：缓存文件以 0600 权限创建，并通过唯一临时文件写入后再落盘，避免多进程并发写导致的文件损坏与权限泄露。该改动针对长上下文场景下 prompt cache 持久化的工程隐患，提升缓存复用的稳定性，属于推理服务基础设施的健壮性维护。
 
-#### 50. [Orrery: Structure-Aware Sparse Emulation with a Zero-FP64 Tensor Core Datapath](https://arxiv.org/abs/2612.44817) （Orrery：零 FP64 张量核心数据通路的结构感知稀疏仿真）
-- **来源**: arXiv | **方向**: 高性能算子与图编译 | **评分**: 5.5
-- **内容介绍**: Orrery 面向科学计算稀疏矩阵乘，在缺乏原生 FP64 的消费级/推理 GPU 上，通过结构感知稀疏 Ozaki-II 引擎在 INT8 Tensor Core 上恢复 FP64 精度，核心数据通路零 FP64 指令，并配合定向舍入 FP32 列误差证书保证 rel_L2 < 2e-15。在 RTX 5090/4090/3090 Ti 上较 GEMMul8 快 2.36-2.77 倍，工作空间小至 6 倍，稳态求解较 cuSPARSE CSR 快 2.18-2.50 倍。
+#### 62. [DiTQ: Timestep-Aware Rotation-Efficient Diffusion Transformers Quantization](https://arxiv.org/abs/2612.46383) （DiTQ：时间步感知的旋转高效扩散 Transformer 量化）
+- **来源**: arXiv | **方向**: 低比特量化与精度优化 | **评分**: 5.94
+- **内容介绍**: 针对 Diffusion Transformer 的 PTQ 中激活/离群值分布随时间步剧烈变化、adaLN 条件输入阻碍离线旋转与权重吸收两大难题，DiTQ 提出时间步感知重排分组（TAG）策略，按时间步动态构造分组进行组量化；并提出动态尺寸部分旋转（DSPR），仅对选中的离群组施加局部旋转。在 ImageNet 256×256、100 步去噪下，DiT-XL/2 的 W4A4 量化 FID 较基线改善 2.42 点，而在线旋转计算开销仅为对比方法的 2.39%。
 
-#### 51. [SERAM: Self-Evolving Runtime Anomaly Detection for LLM Agents](https://arxiv.org/abs/2612.44287) （SERAM：面向 LLM 智能体的自演化运行时异常检测）
+#### 63. [Slower Where It Counts: Layer-Selective FlashAttention Under a Fixed Time Budget](https://arxiv.org/abs/2612.44163) （在关键处放慢：固定时间预算下的层选择性 FlashAttention）
+- **来源**: arXiv | **方向**: 高性能算子与图编译 | **评分**: 5.94
+- **内容介绍**: 论文研究 bfloat16 训练中 FlashAttention 与 PyTorch Math 后端的梯度对齐差异，发现并非所有层都适合 FlashAttention。在 Pythia-410M 上仅最后三层使用 Math 可在相同时间内优于统一后端；SmolLM2-360M 上同样切换却增加损失。通过分析 softmax 前绝对注意力分数，识别出高分数层在 FlashAttention 下损失增幅最大，并据此提出基于梯度对齐的层选择方法，在 Phi-2 上验证混合后端在匹配时间下优于单一后端。
+
+#### 64. [[ggml-org/llama.cpp Release] b13809](https://github.com/ggml-org/llama.cpp/releases/tag/b13809) （llama.cpp b13809：server 在 /apply-template 提示中支持 /completion 媒体标记）
+- **来源**: GitHub llama.cpp | **方向**: 推理引擎与集群调度 | **评分**: 5.89
+- **内容介绍**: llama.cpp 构建 b13809 修改 server 端逻辑，使 /apply-template 接口能够识别并使用 /completion 路径中的媒体标记（media marker），统一多模态输入在模板渲染与补全请求之间的处理语义。该改动属于推理服务 API 层的一致性修复，减少多模态提示在模板阶段丢失媒体占位符的问题，对端侧多模态服务的接口正确性有帮助。
+
+#### 65. [[ggml-org/llama.cpp Release] b13807](https://github.com/ggml-org/llama.cpp/releases/tag/b13807) （llama.cpp 发布 b13807：启用 Strix Halo 与 Radeon R9700 的 Windows CI）
+- **来源**: GitHub llama.cpp | **方向**: 异构硬件与端侧推理 | **评分**: 5.81
+- **内容介绍**: 该版本为 llama.cpp 的 hrx 后端启用 Windows 自托管 CI，修复了内核清单生成器的符号可见性链接问题、调整构建流程以隐藏内核注册 getter，并修复了 ggml-hrx.cpp 中的死锁问题。属于常规持续集成与构建修复，未涉及推理算法或性能优化。
+
+#### 66. [Demystifying Maximum Attention-Logit Dynamics in Muon Training](https://arxiv.org/abs/2612.46356) （揭秘 Muon 训练中的最大注意力 Logit 动态）
+- **来源**: arXiv | **方向**: 高性能算子与图编译 | **评分**: 5.72
+- **内容介绍**: 论文系统研究 Muon 训练中后期注意力 logit 异常增长现象，发现该现象仅在 BF16 FlashAttention 下出现，源于数值误差而非优化器本身。梯度误差在早期瞬态后持续呈秩一结构，方向稳定、符号一致，导致相干累积并产生结构化高 logit 头。作者通过检索任务理论分析证明精度诱导的 logit 差距早期可忽略、后期占主导，并识别关键中间量，通过选择性提高其精度缓解该问题，提供训练性能与 logit 幅度的新权衡。
+
+#### 67. [MemGist: Towards Autonomous Hybrid Memory for Large Language Models](https://arxiv.org/abs/2612.45943) （MemGist：面向大语言模型的自主混合记忆）
+- **来源**: arXiv | **方向**: 推理系统综合架构 | **评分**: 5.5
+- **内容介绍**: 针对长程交互和代理任务中的记忆需求，MemGist 提出原生记忆架构，采用混合记忆表示与自主管理。它将历史信息编码为选定记忆 token 的上下文隐藏状态，既作为紧凑工作表示，又作为检索配对原文的原生索引，平衡效率与信息保真。通过专用记忆 token，模型自主决定保留什么、何时召回潜在记忆、何时检索原文细节。经三阶段监督微调和强化学习，MemGist 逐步学习编码利用潜在记忆、自主管理存储召回及按需检索原文。
+
+#### 68. [Neural-to-Symbolic Web Content Extraction at Billion Scale](https://arxiv.org/abs/2612.46084) （十亿级规模的神经到符号网页内容抽取）
 - **来源**: arXiv | **方向**: 推理系统综合架构 | **评分**: 4.98
-- **内容介绍**: SERAM 针对 LLM 智能体多步执行中局部错误传播的问题，提出一种自演化运行时检测器。它保持 LLM 冻结，将可编辑行为图与轻量检索/评分模型耦合：行为图编码智能体行为、转移与异常规则，轻量模型处理大部分步骤，不确定样本在预算内升级至 LLM 分析。面对延迟标签，SERAM 按检索到的行为节点分组错误，修订规则或新增节点，并重训轻量模型；更新异步准备，通过验证后部署。在 StreamAD 流式基准上验证了不间断检测、验证更新与预算化推理三项部署要求。
+- **内容介绍**: 针对逐页 LLM 推理在十亿级网页抽取上计算不可行的问题，NSR 将 LLM 从在线推理引擎转为离线符号程序合成器：先把网页按结构一致性聚类以复用解码器，再通过 Agentic Searching 让 LLM 自主生成、评估与精炼候选符号程序，为每个簇合成专家符号解码器，在 CPU 上以近乎零成本确定性执行。该方法在多个基准上达到 SOTA 抽取质量，并已部署于处理超 500 亿网页的生产搜索引擎，将 GPU 计算降低数个数量级。
 
-#### 52. [Modular: Mojo Language Design: The Case for enum and union](https://www.modular.com/blog/mojo-language-design-the-case-for-enum-and-union) （Modular：Mojo 语言设计——enum 与 union 的论证）
-- **来源**: Modular Blog (MAX / Mojo) | **方向**: 高性能算子与图编译 | **评分**: 3.91
-- **内容介绍**: 该博客讨论 Mojo 语言中 enum 与 union 类型系统的设计考量，属于编程语言特性设计范畴，未涉及推理引擎、算子优化或系统调度等推理基础设施核心内容。
+#### 69. [Agentic IoT Benchmarking Through End-to-End Evaluation of Small-Large Model Collaboration](https://arxiv.org/abs/2612.46468) （面向小-大模型协作的智能体 IoT 端到端评测基准）
+- **来源**: arXiv | **方向**: 异构硬件与端侧推理 | **评分**: 4.98
+- **内容介绍**: 该综述面向 IoT 设备上常驻小模型与按需大模型协作的智能体，将协作智能体形式化为路由式多层决策过程，定义跨设备、网络、边缘与云端的延迟、能耗、通信与成本分解指标，并给出四维十类指标族的分类体系，含二十余项指标形式化定义。比较十九个基准与框架后发现任务成功与工具使用覆盖较广，但网络条件、断连、协作、隐私与安全评测不足。
+
+#### 70. [[kvcache-ai/Mooncake Release] v0.3.15-rc1](https://github.com/kvcache-ai/Mooncake/releases/tag/v0.3.15-rc1) （Mooncake 发布 v0.3.15-rc1）
+- **来源**: GitHub Mooncake | **方向**: KV Cache 与长上下文优化 | **评分**: 4.7
+- **内容介绍**: Mooncake 项目发布 v0.3.15-rc1 版本，但未提供任何发布说明或变更内容，无法评估其具体技术改进。Mooncake 本身是面向 KV Cache 分离与传输的推理基础设施项目。
+
+#### 71. [Orrery: Structure-Aware Sparse Emulation with a Zero-FP64 Tensor Core Datapath](https://arxiv.org/abs/2612.44817) （Orrery：零 FP64 Tensor Core 数据通路的结构感知稀疏仿真）
+- **来源**: arXiv | **方向**: 高性能算子与图编译 | **评分**: 4.61
+- **内容介绍**: 面向科学计算稀疏矩阵乘需要 FP64 精度而消费级 GPU 缺乏原生 FP64 的问题，Orrery 构建零 FP64 核心数据通路，在整数与 Tensor Core 上完成量化、稀疏 INT8 乘、合并整数溢出累加及单舍入 192-bit CRT 重构，并针对格式选择 PAIR16、共享掩码 2:4 分块或 CSR 条带压缩，配合 FP32 列误差证书保证 rel_L2<2e-15。在 RTX 5090/4090/3090 Ti 上较 GEMMul8 快 2.36-2.77 倍，工作空间小至 6 倍。
+
+#### 72. [SERAM: Self-Evolving Runtime Anomaly Detection for LLM Agents](https://arxiv.org/abs/2612.44287) （SERAM：面向 LLM 智能体的自演化运行时异常检测）
+- **来源**: arXiv | **方向**: 推理系统综合架构 | **评分**: 4.61
+- **内容介绍**: 针对 LLM 智能体执行中局部错误沿轨迹传播、任务与工具变化引入新故障模式且反馈延迟的问题，SERAM 保持 LLM 冻结，耦合可编辑行为图与轻量检索评分模型，多数步骤由轻量模型处理，不确定案例在预算内升级至 LLM 分析；延迟标签到达后按行为节点分组修订规则或新增节点并重训轻量模型，更新异步准备并通过验证后部署。在 StreamAD 流式基准上评估。
+
+#### 73. [Trojan Workers in Decentralized LLM Inference](https://arxiv.org/abs/2612.47153) （去中心化 LLM 推理中的木马 Worker 攻击）
+- **来源**: arXiv | **方向**: 推理系统综合架构 | **评分**: 3.5
+- **内容介绍**: 该论文研究去中心化 LLM 推理中，恶意节点作为木马 Worker 托管模型中间层，通过仅基于单层隐藏状态估计下一 token 并沿正常激活方向微调，从而规避统计异常检测并篡改生成代码。在 Ministral-3-8B 和 Qwen3-4B 上模拟层分片推理，木马策略将逐 token 检测 AUROC 从接近完美降至接近随机，并成功破坏约一半至三分之二受影响任务的 Python 程序。
